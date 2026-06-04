@@ -219,19 +219,22 @@ function LibraryTab({ scripts, onChange, onRender }: { scripts: ReelScript[]; on
 
 function ScriptCard({ script, onChange, onRender }: { script: ReelScript; onChange: () => void; onRender: (s: ReelScript) => void }) {
   const [open, setOpen] = useState(false);
-  const [voiceLoading, setVoiceLoading] = useState<"" | "elevenlabs" | "sarvam">("");
+  const [voiceLoading, setVoiceLoading] = useState<"" | "elevenlabs" | "sarvam" | "parler">("");
   const eleven = useServerFn(synthElevenLabs);
   const sarvam = useServerFn(synthSarvam);
+  const parler = useServerFn(synthIndicParler);
 
-  const handleVoice = async (engine: "elevenlabs" | "sarvam") => {
+  const handleVoice = async (engine: "elevenlabs" | "sarvam" | "parler") => {
     setVoiceLoading(engine);
     try {
-      const text = engine === "elevenlabs" ? script.voiceoverScript : script.pronunciationScript;
-      const fn = engine === "elevenlabs" ? eleven : sarvam;
+      // Sarvam uses Telugu-script source; ElevenLabs & Parler use the tagged Tanglish voiceover.
+      const text = engine === "sarvam" ? script.pronunciationScript : script.voiceoverScript;
+      const fn = engine === "elevenlabs" ? eleven : engine === "sarvam" ? sarvam : parler;
       const r = await fn({ data: { text, voiceStyle: script.voiceStyle } });
       upsertScript({ ...script, audioDataUrl: r.dataUrl, audioEngine: engine });
       onChange();
-      toast.success(`${engine === "elevenlabs" ? "ElevenLabs v3" : "Sarvam Telugu"} audio ready`);
+      const label = engine === "elevenlabs" ? "ElevenLabs v3" : engine === "sarvam" ? "Sarvam Telugu (humanized)" : "IndicParler open-source";
+      toast.success(`${label} audio ready`);
     } catch (e: any) {
       toast.error(e?.message ?? "Voice generation failed");
     } finally { setVoiceLoading(""); }
