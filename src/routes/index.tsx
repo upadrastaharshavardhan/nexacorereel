@@ -5,6 +5,7 @@ import {
   generateReelScript,
   synthElevenLabs,
   synthSarvam,
+  synthIndicParler,
 } from "@/lib/api/reels.functions";
 import { CATEGORIES, TEMPLATES, VOICE_STYLES, type Category, type ReelScript, type TemplateId, type VoiceStyle } from "@/lib/types";
 import { deleteScript, loadScripts, upsertScript } from "@/lib/storage";
