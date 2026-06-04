@@ -277,11 +277,14 @@ function ScriptCard({ script, onChange, onRender }: { script: ReelScript; onChan
           <p className="text-sm text-muted-foreground line-clamp-1">{script.hook}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="secondary" onClick={() => handleVoice("elevenlabs")} disabled={!!voiceLoading}>
+          <Button size="sm" variant="secondary" onClick={() => handleVoice("elevenlabs")} disabled={!!voiceLoading} title="ElevenLabs v3 — premium expressive">
             {voiceLoading === "elevenlabs" ? "…" : "🎙 ElevenLabs v3"}
           </Button>
-          <Button size="sm" variant="secondary" onClick={() => handleVoice("sarvam")} disabled={!!voiceLoading}>
-            {voiceLoading === "sarvam" ? "…" : "🇮🇳 Sarvam TE"}
+          <Button size="sm" variant="secondary" onClick={() => handleVoice("sarvam")} disabled={!!voiceLoading} title="Sarvam Telugu — humanized with prosody">
+            {voiceLoading === "sarvam" ? "…" : "🇮🇳 Sarvam TE+"}
+          </Button>
+          <Button size="sm" variant="secondary" onClick={() => handleVoice("parler")} disabled={!!voiceLoading} title="IndicParler-TTS — open-source, expression-aware">
+            {voiceLoading === "parler" ? "…" : "🪶 IndicParler OSS"}
           </Button>
           <Button size="sm" className="brand-gradient text-white" onClick={() => onRender(script)}>🎬 Render reel</Button>
           <Button size="sm" variant="ghost" onClick={() => setOpen((x) => !x)}>{open ? "Hide" : "Open"}</Button>
