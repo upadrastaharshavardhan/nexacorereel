@@ -131,24 +131,50 @@ const SARVAM_VOICES: Record<string, string> = {
   hype: "manisha",
 };
 
+// Convert ElevenLabs-style expression tags into natural prosodic punctuation
+// + pace/pitch hints so Sarvam sounds human, not robotic.
+function humanizeTaggedText(raw: string): { text: string; pace: number; pitch: number } {
+  let pace = 1.0;
+  let pitch = 0;
+  const lower = raw.toLowerCase();
+  if (lower.includes("[excited]") || lower.includes("[hype]")) { pace = 1.12; pitch = 0.05; }
+  else if (lower.includes("[whisper]") || lower.includes("[calm]")) { pace = 0.92; pitch = -0.05; }
+  else if (lower.includes("[emphasis]")) { pace = 1.05; }
+
+  const text = raw
+    .replace(/\[pause\]/gi, ", ... ,")
+    .replace(/\[long-pause\]/gi, ". ... .")
+    .replace(/\[excited\]/gi, "")
+    .replace(/\[whisper\]/gi, "")
+    .replace(/\[laughs?\]/gi, "haha,")
+    .replace(/\[emphasis\]/gi, "")
+    .replace(/\[hype\]/gi, "")
+    .replace(/\[calm\]/gi, "")
+    .replace(/\[[^\]]+\]/g, "") // strip any other unknown tags
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  return { text, pace, pitch };
+}
+
 export const synthSarvam = createServerFn({ method: "POST" })
   .inputValidator(z.object({ text: z.string().min(1), voiceStyle: z.string() }))
   .handler(async ({ data }) => {
     const key = process.env.SARVAM_API_KEY;
     if (!key) throw new Error("SARVAM_API_KEY not configured. Add it in project secrets.");
     const speaker = SARVAM_VOICES[data.voiceStyle] ?? "anushka";
+    const { text, pace, pitch } = humanizeTaggedText(data.text);
 
     const res = await fetch("https://api.sarvam.ai/text-to-speech", {
       method: "POST",
       headers: { "api-subscription-key": key, "Content-Type": "application/json" },
       body: JSON.stringify({
-        text: data.text.slice(0, 1500),
+        text: text.slice(0, 1500),
         target_language_code: "te-IN",
         speaker,
         model: "bulbul:v2",
-        pitch: 0,
-        pace: 1.0,
-        loudness: 1.2,
+        pitch,
+        pace,
+        loudness: 1.25,
         enable_preprocessing: true,
       }),
     });
@@ -160,4 +186,60 @@ export const synthSarvam = createServerFn({ method: "POST" })
     const b64 = json.audios?.[0];
     if (!b64) throw new Error("Sarvam returned no audio");
     return { dataUrl: `data:audio/wav;base64,${b64}`, engine: "sarvam" as const };
+  });
+
+// ---- IndicParler-TTS (AI4Bharat, Apache 2.0 open-source) via HF Inference ----
+// Natively accepts a "description" prompt → maps expression tags to real prosody.
+const PARLER_DESC: Record<string, string> = {
+  energetic: "Anushka speaks with a very excited, energetic and expressive tone, fast pace, high pitch, with clear audio quality and close-mic recording.",
+  mentor: "Rohit speaks in a warm, friendly mentor tone, moderate pace, clear pronunciation, very close to the microphone, studio-quality recording.",
+  calm: "Divya speaks in a calm, soft and clear tone, slow pace, gentle delivery, close mic, very clean audio.",
+  hype: "Aditi speaks with a hyped, motivational, punchy delivery, fast pace, high energy, clear and close-mic studio audio.",
+};
+
+function tagsToParlerDescription(base: string, raw: string): string {
+  const t = raw.toLowerCase();
+  const extras: string[] = [];
+  if (t.includes("[excited]")) extras.push("very excited and expressive");
+  if (t.includes("[whisper]")) extras.push("with whispered, soft delivery in places");
+  if (t.includes("[hype]")) extras.push("with hyped, motivational energy");
+  if (t.includes("[emphasis]")) extras.push("emphasising key words strongly");
+  if (t.includes("[laughs]") || t.includes("[laugh]")) extras.push("with light laughter");
+  return extras.length ? `${base} The speaker is ${extras.join(", ")}.` : base;
+}
+
+export const synthIndicParler = createServerFn({ method: "POST" })
+  .inputValidator(z.object({ text: z.string().min(1), voiceStyle: z.string() }))
+  .handler(async ({ data }) => {
+    const key = process.env.HF_TOKEN;
+    if (!key) throw new Error("HF_TOKEN not configured. Add it in project secrets (huggingface.co/settings/tokens).");
+
+    const baseDesc = PARLER_DESC[data.voiceStyle] ?? PARLER_DESC.energetic;
+    const description = tagsToParlerDescription(baseDesc, data.text);
+    // Strip tags from spoken text — Parler reads prompt for prosody separately.
+    const spoken = data.text.replace(/\[[^\]]+\]/g, "").replace(/\s{2,}/g, " ").trim().slice(0, 1500);
+
+    const res = await fetch(
+      "https://api-inference.huggingface.co/models/ai4bharat/indic-parler-tts",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${key}`,
+          "Content-Type": "application/json",
+          Accept: "audio/wav",
+        },
+        body: JSON.stringify({
+          inputs: spoken,
+          parameters: { description },
+        }),
+      },
+    );
+    if (!res.ok) {
+      const txt = await res.text();
+      if (res.status === 503) throw new Error("IndicParler model is loading on HuggingFace. Wait 20s and retry.");
+      throw new Error(`IndicParler error ${res.status}: ${txt.slice(0, 200)}`);
+    }
+    const buf = await res.arrayBuffer();
+    const base64 = Buffer.from(buf).toString("base64");
+    return { dataUrl: `data:audio/wav;base64,${base64}`, engine: "parler" as const };
   });
