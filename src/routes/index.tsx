@@ -223,9 +223,6 @@ function LibraryTab({ scripts, onChange, onRender }: { scripts: ReelScript[]; on
 
 function ScriptCard({ script, onChange, onRender }: { script: ReelScript; onChange: () => void; onRender: (s: ReelScript) => void }) {
   const [open, setOpen] = useState(false);
-  const [voiceLoading, setVoiceLoading] = useState<"" | "elevenlabs" | "sarvam" | "parler">("");
-  const eleven = useServerFn(synthElevenLabs);
-  const sarvam = useServerFn(synthSarvam);
   const [voiceLoading, setVoiceLoading] = useState<AudioEngine | "auto" | "">("");
   const eleven = useServerFn(synthElevenLabs);
   const minimax = useServerFn(synthMiniMax);
