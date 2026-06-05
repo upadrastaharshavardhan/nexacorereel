@@ -4,10 +4,14 @@ import { useServerFn } from "@tanstack/react-start";
 import {
   generateReelScript,
   synthElevenLabs,
+  synthMiniMax,
   synthSarvam,
-  synthIndicParler,
+  synthStyleTTS2,
+  synthXTTSv2,
+  synthMeloTTS,
+  synthAuto,
 } from "@/lib/api/reels.functions";
-import { CATEGORIES, TEMPLATES, VOICE_STYLES, type Category, type ReelScript, type TemplateId, type VoiceStyle } from "@/lib/types";
+import { CATEGORIES, TEMPLATES, VOICE_STYLES, type Category, type ReelScript, type TemplateId, type VoiceStyle, type AudioEngine } from "@/lib/types";
 import { deleteScript, loadScripts, upsertScript } from "@/lib/storage";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
