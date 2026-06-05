@@ -1,5 +1,6 @@
 export type Category = "AWS" | "Python" | "DevOps" | "GenAI" | "Cloud" | "Career";
-export type VoiceStyle = "energetic" | "calm" | "mentor" | "hype";
+export type VoiceStyle = "energetic" | "calm" | "mentor" | "hype" | "teacher" | "storyteller" | "news" | "telugu_mentor";
+export type AudioEngine = "elevenlabs" | "minimax" | "sarvam" | "styletts2" | "xtts" | "melotts";
 
 export interface ReelScript {
   id: string;
@@ -19,7 +20,7 @@ export interface ReelScript {
   pronunciationScript: string; // for Sarvam Telugu
   voiceoverScript: string; // for ElevenLabs v3 (with [tags])
   audioDataUrl?: string;
-  audioEngine?: "elevenlabs" | "sarvam" | "parler";
+  audioEngine?: AudioEngine;
   templateId?: TemplateId;
   scheduledAt?: string;
   createdAt: string;

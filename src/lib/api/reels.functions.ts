@@ -1,6 +1,10 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 
+// ============================================================
+// SCRIPT GENERATION
+// ============================================================
+
 const GenInput = z.object({
   topic: z.string().min(2),
   category: z.string(),
@@ -27,8 +31,10 @@ ALSO PRODUCE:
 - thumbnailHook     : 3-5 word big text for thumbnail.
 - caption           : Instagram caption 3-5 lines + "Follow @insighttrove.ai".
 - hashtags          : 15-20 relevant hashtags (mix of broad + niche).
-- pronunciationScript : Full script as ONE flowing Telugu paragraph in DEVANAGARI/TELUGU SCRIPT for Sarvam Telugu TTS. Convert English tech words to Telugu pronunciation (e.g. "Lambda" -> "ల్యాంబ్డా"). Natural pauses with commas.
-- voiceoverScript   : Full script as ONE flowing English/Tanglish paragraph for ElevenLabs v3, with inline expression tags like [excited], [pause], [whisper], [laughs], [emphasis]. Make it sound like an ENERGETIC SOCIAL MEDIA CREATOR. Tags only where they add real impact.
+- pronunciationScript : Full script as ONE flowing Telugu paragraph in DEVANAGARI/TELUGU SCRIPT for Telugu TTS. Convert English tech words to Telugu pronunciation (e.g. "Lambda" -> "ల్యాంబ్డా"). Natural pauses with commas.
+- voiceoverScript   : Full script as ONE flowing English/Tanglish paragraph with inline UNIVERSAL EXPRESSION TAGS. Use these tags ONLY (lowercase, in square brackets), placed inline before the words they affect:
+    [excited]  [pause]  [whisper]  [serious]  [surprised]  [laugh]  [dramatic]  [friendly]  [teacher]  [story]
+  Place tags only where they add REAL impact — like a real social-media creator/teacher would deliver. Keep delivery energetic and human.
 
 Return JSON only.`;
 
@@ -38,14 +44,11 @@ export const generateReelScript = createServerFn({ method: "POST" })
     const apiKey = process.env.LOVABLE_API_KEY;
     if (!apiKey) throw new Error("LOVABLE_API_KEY not configured");
 
-    const userPrompt = `Topic: ${data.topic}\nCategory: ${data.category}\nVoice style: ${data.voiceStyle}\n\nWrite the full reel script now. Return JSON only with keys: title, hook, problem, explanation, example, tip, cta, caption, hashtags (array of strings without '#'), thumbnailHook, pronunciationScript, voiceoverScript.`;
+    const userPrompt = `Topic: ${data.topic}\nCategory: ${data.category}\nVoice style/mode: ${data.voiceStyle}\n\nWrite the full reel script now. Return JSON only with keys: title, hook, problem, explanation, example, tip, cta, caption, hashtags (array of strings without '#'), thumbnailHook, pronunciationScript, voiceoverScript.`;
 
     const res = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify({
         model: "google/gemini-2.5-pro",
         messages: [
@@ -66,36 +69,111 @@ export const generateReelScript = createServerFn({ method: "POST" })
     const json = await res.json();
     const content = json.choices?.[0]?.message?.content;
     if (!content) throw new Error("Empty AI response");
-    const parsed = JSON.parse(content);
-    return parsed as {
-      title: string;
-      hook: string;
-      problem: string;
-      explanation: string;
-      example: string;
-      tip: string;
-      cta: string;
-      caption: string;
-      hashtags: string[];
-      thumbnailHook: string;
-      pronunciationScript: string;
-      voiceoverScript: string;
+    return JSON.parse(content) as {
+      title: string; hook: string; problem: string; explanation: string;
+      example: string; tip: string; cta: string; caption: string;
+      hashtags: string[]; thumbnailHook: string;
+      pronunciationScript: string; voiceoverScript: string;
     };
   });
 
-// ---- ElevenLabs v3 voices (curated for energetic creator) ----
+// ============================================================
+// UNIVERSAL EXPRESSION SYSTEM
+// ============================================================
+// Tags: [excited] [pause] [whisper] [serious] [surprised] [laugh]
+//       [dramatic] [friendly] [teacher] [story]
+// ============================================================
+
+export type UniversalTag =
+  | "excited" | "pause" | "whisper" | "serious" | "surprised"
+  | "laugh" | "dramatic" | "friendly" | "teacher" | "story";
+
+const TAG_RE = /\[(excited|pause|whisper|serious|surprised|laugh|laughs|dramatic|friendly|teacher|story|hype|calm|emphasis|long-pause)\]/gi;
+
+function detectDominantMood(text: string): UniversalTag | null {
+  const lower = text.toLowerCase();
+  const counts: Record<string, number> = {};
+  for (const m of lower.matchAll(TAG_RE)) {
+    const t = m[1].replace("laughs", "laugh").replace("hype", "excited").replace("calm", "friendly").replace("emphasis", "serious").replace("long-pause", "pause");
+    counts[t] = (counts[t] ?? 0) + 1;
+  }
+  let best: string | null = null; let max = 0;
+  for (const [k, v] of Object.entries(counts)) {
+    if (k === "pause") continue;
+    if (v > max) { max = v; best = k; }
+  }
+  return best as UniversalTag | null;
+}
+
+/** Strip tags into natural prosodic punctuation (for engines that ignore inline tags). */
+function humanizeTags(raw: string): { text: string; mood: UniversalTag | null } {
+  const mood = detectDominantMood(raw);
+  const text = raw
+    .replace(/\[pause\]/gi, ", ... ,")
+    .replace(/\[long-pause\]/gi, ". ... .")
+    .replace(/\[laughs?\]/gi, "haha,")
+    .replace(/\[surprised\]/gi, "!")
+    .replace(/\[dramatic\]/gi, "...")
+    .replace(TAG_RE, "")
+    .replace(/\s{2,}/g, " ")
+    .replace(/\s+([,.!?])/g, "$1")
+    .trim();
+  return { text, mood };
+}
+
+/** Pace/pitch hints from dominant mood — used by Sarvam & similar. */
+function moodToProsody(mood: UniversalTag | null): { pace: number; pitch: number } {
+  switch (mood) {
+    case "excited": return { pace: 1.14, pitch: 0.06 };
+    case "whisper": return { pace: 0.9,  pitch: -0.08 };
+    case "serious": return { pace: 0.96, pitch: -0.03 };
+    case "surprised": return { pace: 1.1, pitch: 0.08 };
+    case "laugh":   return { pace: 1.08, pitch: 0.05 };
+    case "dramatic":return { pace: 0.92, pitch: 0.02 };
+    case "friendly":return { pace: 1.02, pitch: 0.02 };
+    case "teacher": return { pace: 0.98, pitch: 0 };
+    case "story":   return { pace: 0.95, pitch: 0 };
+    default:        return { pace: 1.0,  pitch: 0 };
+  }
+}
+
+/** Build a Parler/StyleTTS-style natural-language voice description from tags. */
+function moodToDescription(mood: UniversalTag | null, baseStyle: string): string {
+  const moodPhrase: Record<string, string> = {
+    excited:  "very excited, energetic and expressive",
+    whisper:  "soft, whispered, intimate delivery",
+    serious:  "serious, grounded, authoritative tone",
+    surprised:"surprised and reactive",
+    laugh:    "with light laughter and warmth",
+    dramatic: "dramatic, cinematic delivery with strong pauses",
+    friendly: "warm, friendly, conversational",
+    teacher:  "clear teacher-like explanatory tone",
+    story:    "storytelling, narrative, captivating pace",
+  };
+  const phrase = mood ? moodPhrase[mood] : "natural and expressive";
+  return `${baseStyle} The speaker delivers in a ${phrase} manner with clear, close-mic studio-quality audio.`;
+}
+
+// ============================================================
+// ENGINE 1 — ElevenLabs v3 (premium, native tag support)
+// ============================================================
+
 const ELEVEN_VOICES: Record<string, string> = {
-  energetic: "TX3LPaxmHKxFdv7VOQHJ", // Liam — energetic creator
-  mentor: "JBFqnCBsd6RMkjVDRZzb",    // George — warm mentor
-  calm: "EXAVITQu4vr4xnSDxMaL",      // Sarah — calm clear
-  hype: "nPczCjzI2devNBz1zQrb",      // Brian — hype motivational
+  energetic:      "TX3LPaxmHKxFdv7VOQHJ", // Liam
+  mentor:         "JBFqnCBsd6RMkjVDRZzb", // George
+  calm:           "EXAVITQu4vr4xnSDxMaL", // Sarah
+  hype:           "nPczCjzI2devNBz1zQrb", // Brian
+  teacher:        "JBFqnCBsd6RMkjVDRZzb",
+  storyteller:    "EXAVITQu4vr4xnSDxMaL",
+  news:           "onwK4e9ZLuTAKqWW03F9", // Daniel
+  telugu_mentor:  "JBFqnCBsd6RMkjVDRZzb",
 };
 
 export const synthElevenLabs = createServerFn({ method: "POST" })
   .inputValidator(z.object({ text: z.string().min(1), voiceStyle: z.string() }))
   .handler(async ({ data }) => {
     const key = process.env.ELEVENLABS_API_KEY;
-    if (!key) throw new Error("ELEVENLABS_API_KEY not configured. Add it in project secrets.");
+    if (!key) throw new Error("ELEVENLABS_API_KEY not configured.");
     const voiceId = ELEVEN_VOICES[data.voiceStyle] ?? ELEVEN_VOICES.energetic;
 
     const res = await fetch(
@@ -104,65 +182,96 @@ export const synthElevenLabs = createServerFn({ method: "POST" })
         method: "POST",
         headers: { "xi-api-key": key, "Content-Type": "application/json" },
         body: JSON.stringify({
-          text: data.text,
+          text: data.text, // keep tags inline — Eleven v3 reads them
           model_id: "eleven_v3",
-          voice_settings: {
-            stability: 0.45,
-            similarity_boost: 0.8,
-            style: 0.65,
-            use_speaker_boost: true,
-          },
+          voice_settings: { stability: 0.45, similarity_boost: 0.8, style: 0.65, use_speaker_boost: true },
         }),
       },
     );
     if (!res.ok) {
       const txt = await res.text();
-      throw new Error(`ElevenLabs error ${res.status}: ${txt.slice(0, 200)}`);
+      throw new Error(`ElevenLabs ${res.status}: ${txt.slice(0, 200)}`);
     }
-    const buf = await res.arrayBuffer();
-    const base64 = Buffer.from(buf).toString("base64");
+    const base64 = Buffer.from(await res.arrayBuffer()).toString("base64");
     return { dataUrl: `data:audio/mpeg;base64,${base64}`, engine: "elevenlabs" as const };
   });
 
-const SARVAM_VOICES: Record<string, string> = {
-  energetic: "anushka",
-  mentor: "abhilash",
-  calm: "vidya",
-  hype: "manisha",
+// ============================================================
+// ENGINE 2 — MiniMax Speech (ultra-natural, emotion-aware)
+// ============================================================
+
+const MINIMAX_VOICES: Record<string, string> = {
+  energetic:     "male-qn-jingying",
+  mentor:        "male-qn-qingse",
+  calm:          "female-shaonv",
+  hype:          "male-qn-daxuesheng",
+  teacher:       "presenter_male",
+  storyteller:   "audiobook_male_2",
+  news:          "presenter_male",
+  telugu_mentor: "male-qn-qingse",
 };
 
-// Convert ElevenLabs-style expression tags into natural prosodic punctuation
-// + pace/pitch hints so Sarvam sounds human, not robotic.
-function humanizeTaggedText(raw: string): { text: string; pace: number; pitch: number } {
-  let pace = 1.0;
-  let pitch = 0;
-  const lower = raw.toLowerCase();
-  if (lower.includes("[excited]") || lower.includes("[hype]")) { pace = 1.12; pitch = 0.05; }
-  else if (lower.includes("[whisper]") || lower.includes("[calm]")) { pace = 0.92; pitch = -0.05; }
-  else if (lower.includes("[emphasis]")) { pace = 1.05; }
+const MOOD_TO_MINIMAX_EMOTION: Record<string, string> = {
+  excited: "happy", whisper: "calm", serious: "neutral", surprised: "surprised",
+  laugh: "happy", dramatic: "sad", friendly: "happy", teacher: "neutral", story: "neutral",
+};
 
-  const text = raw
-    .replace(/\[pause\]/gi, ", ... ,")
-    .replace(/\[long-pause\]/gi, ". ... .")
-    .replace(/\[excited\]/gi, "")
-    .replace(/\[whisper\]/gi, "")
-    .replace(/\[laughs?\]/gi, "haha,")
-    .replace(/\[emphasis\]/gi, "")
-    .replace(/\[hype\]/gi, "")
-    .replace(/\[calm\]/gi, "")
-    .replace(/\[[^\]]+\]/g, "") // strip any other unknown tags
-    .replace(/\s{2,}/g, " ")
-    .trim();
-  return { text, pace, pitch };
-}
+export const synthMiniMax = createServerFn({ method: "POST" })
+  .inputValidator(z.object({ text: z.string().min(1), voiceStyle: z.string() }))
+  .handler(async ({ data }) => {
+    const key = process.env.MINIMAX_API_KEY;
+    const group = process.env.MINIMAX_GROUP_ID;
+    if (!key || !group) throw new Error("MINIMAX_API_KEY and MINIMAX_GROUP_ID not configured.");
+
+    const { text, mood } = humanizeTags(data.text);
+    const voiceId = MINIMAX_VOICES[data.voiceStyle] ?? MINIMAX_VOICES.energetic;
+    const emotion = mood ? MOOD_TO_MINIMAX_EMOTION[mood] : "happy";
+
+    const res = await fetch(
+      `https://api.minimaxi.chat/v1/t2a_v2?GroupId=${encodeURIComponent(group)}`,
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "speech-02-hd",
+          text: text.slice(0, 4000),
+          stream: false,
+          voice_setting: { voice_id: voiceId, speed: 1.0, vol: 1.0, pitch: 0, emotion },
+          audio_setting: { sample_rate: 32000, bitrate: 128000, format: "mp3", channel: 1 },
+        }),
+      },
+    );
+    if (!res.ok) {
+      const txt = await res.text();
+      throw new Error(`MiniMax ${res.status}: ${txt.slice(0, 200)}`);
+    }
+    const json = await res.json();
+    const hex = json?.data?.audio;
+    if (!hex) throw new Error(`MiniMax returned no audio: ${JSON.stringify(json).slice(0, 200)}`);
+    // MiniMax returns hex-encoded audio bytes
+    const bytes = new Uint8Array(hex.length / 2);
+    for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hex.substr(i * 2, 2), 16);
+    const base64 = Buffer.from(bytes).toString("base64");
+    return { dataUrl: `data:audio/mpeg;base64,${base64}`, engine: "minimax" as const };
+  });
+
+// ============================================================
+// ENGINE 3 — Sarvam AI (Indian + Telugu, humanized tags)
+// ============================================================
+
+const SARVAM_VOICES: Record<string, string> = {
+  energetic: "anushka", mentor: "abhilash", calm: "vidya", hype: "manisha",
+  teacher: "abhilash", storyteller: "vidya", news: "abhilash", telugu_mentor: "abhilash",
+};
 
 export const synthSarvam = createServerFn({ method: "POST" })
   .inputValidator(z.object({ text: z.string().min(1), voiceStyle: z.string() }))
   .handler(async ({ data }) => {
     const key = process.env.SARVAM_API_KEY;
-    if (!key) throw new Error("SARVAM_API_KEY not configured. Add it in project secrets.");
+    if (!key) throw new Error("SARVAM_API_KEY not configured.");
     const speaker = SARVAM_VOICES[data.voiceStyle] ?? "anushka";
-    const { text, pace, pitch } = humanizeTaggedText(data.text);
+    const { text, mood } = humanizeTags(data.text);
+    const { pace, pitch } = moodToProsody(mood);
 
     const res = await fetch("https://api.sarvam.ai/text-to-speech", {
       method: "POST",
@@ -170,17 +279,13 @@ export const synthSarvam = createServerFn({ method: "POST" })
       body: JSON.stringify({
         text: text.slice(0, 1500),
         target_language_code: "te-IN",
-        speaker,
-        model: "bulbul:v2",
-        pitch,
-        pace,
-        loudness: 1.25,
-        enable_preprocessing: true,
+        speaker, model: "bulbul:v2",
+        pitch, pace, loudness: 1.25, enable_preprocessing: true,
       }),
     });
     if (!res.ok) {
       const txt = await res.text();
-      throw new Error(`Sarvam error ${res.status}: ${txt.slice(0, 200)}`);
+      throw new Error(`Sarvam ${res.status}: ${txt.slice(0, 200)}`);
     }
     const json = await res.json();
     const b64 = json.audios?.[0];
@@ -188,58 +293,230 @@ export const synthSarvam = createServerFn({ method: "POST" })
     return { dataUrl: `data:audio/wav;base64,${b64}`, engine: "sarvam" as const };
   });
 
-// ---- IndicParler-TTS (AI4Bharat, Apache 2.0 open-source) via HF Inference ----
-// Natively accepts a "description" prompt → maps expression tags to real prosody.
-const PARLER_DESC: Record<string, string> = {
-  energetic: "Anushka speaks with a very excited, energetic and expressive tone, fast pace, high pitch, with clear audio quality and close-mic recording.",
-  mentor: "Rohit speaks in a warm, friendly mentor tone, moderate pace, clear pronunciation, very close to the microphone, studio-quality recording.",
-  calm: "Divya speaks in a calm, soft and clear tone, slow pace, gentle delivery, close mic, very clean audio.",
-  hype: "Aditi speaks with a hyped, motivational, punchy delivery, fast pace, high energy, clear and close-mic studio audio.",
-};
+// ============================================================
+// Shared: Replicate runner (StyleTTS2 / XTTS v2 / MeloTTS)
+// ============================================================
 
-function tagsToParlerDescription(base: string, raw: string): string {
-  const t = raw.toLowerCase();
-  const extras: string[] = [];
-  if (t.includes("[excited]")) extras.push("very excited and expressive");
-  if (t.includes("[whisper]")) extras.push("with whispered, soft delivery in places");
-  if (t.includes("[hype]")) extras.push("with hyped, motivational energy");
-  if (t.includes("[emphasis]")) extras.push("emphasising key words strongly");
-  if (t.includes("[laughs]") || t.includes("[laugh]")) extras.push("with light laughter");
-  return extras.length ? `${base} The speaker is ${extras.join(", ")}.` : base;
+async function runReplicate(modelPath: string, input: Record<string, unknown>): Promise<string> {
+  const token = process.env.REPLICATE_API_TOKEN;
+  if (!token) throw new Error("REPLICATE_API_TOKEN not configured.");
+  const start = await fetch(`https://api.replicate.com/v1/models/${modelPath}/predictions`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+      Prefer: "wait=60",
+    },
+    body: JSON.stringify({ input }),
+  });
+  if (!start.ok) {
+    const txt = await start.text();
+    throw new Error(`Replicate ${modelPath} ${start.status}: ${txt.slice(0, 200)}`);
+  }
+  let pred = await start.json();
+  // Poll if still running
+  let tries = 0;
+  while (pred.status !== "succeeded" && pred.status !== "failed" && pred.status !== "canceled" && tries < 90) {
+    await new Promise((r) => setTimeout(r, 2000));
+    const r = await fetch(pred.urls.get, { headers: { Authorization: `Bearer ${token}` } });
+    pred = await r.json();
+    tries++;
+  }
+  if (pred.status !== "succeeded") throw new Error(`Replicate ${modelPath} ${pred.status}: ${JSON.stringify(pred.error ?? "").slice(0, 200)}`);
+  const out = pred.output;
+  const url = Array.isArray(out) ? out[0] : typeof out === "string" ? out : out?.audio ?? out?.url;
+  if (!url) throw new Error(`Replicate ${modelPath} returned no audio URL`);
+  return url as string;
 }
 
-export const synthIndicParler = createServerFn({ method: "POST" })
+async function fetchAudioAsDataUrl(url: string, mime = "audio/wav"): Promise<string> {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`Failed to fetch audio: ${r.status}`);
+  const b64 = Buffer.from(await r.arrayBuffer()).toString("base64");
+  return `data:${mime};base64,${b64}`;
+}
+
+// ============================================================
+// ENGINE 4 — StyleTTS2 (open-source, premium expressive)
+// ============================================================
+
+const STYLETTS2_BASE: Record<string, string> = {
+  energetic:     "Energetic young creator, fast pace, expressive intonation, bright voice.",
+  mentor:        "Warm friendly mentor, mid-30s, calm authoritative explanatory tone.",
+  calm:          "Soft calm clear voice, slow pace, gentle delivery.",
+  hype:          "High-energy hype motivational speaker, punchy delivery.",
+  teacher:       "Professional educator voice, clear articulation, moderate pace.",
+  storyteller:   "Captivating narrator, dynamic pitch range, expressive storytelling.",
+  news:          "Confident news presenter, neutral professional tone.",
+  telugu_mentor: "Warm Indian mentor voice, friendly teacher tone, clear pronunciation.",
+};
+
+export const synthStyleTTS2 = createServerFn({ method: "POST" })
   .inputValidator(z.object({ text: z.string().min(1), voiceStyle: z.string() }))
   .handler(async ({ data }) => {
-    const key = process.env.HF_TOKEN;
-    if (!key) throw new Error("HF_TOKEN not configured. Add it in project secrets (huggingface.co/settings/tokens).");
-
-    const baseDesc = PARLER_DESC[data.voiceStyle] ?? PARLER_DESC.energetic;
-    const description = tagsToParlerDescription(baseDesc, data.text);
-    // Strip tags from spoken text — Parler reads prompt for prosody separately.
-    const spoken = data.text.replace(/\[[^\]]+\]/g, "").replace(/\s{2,}/g, " ").trim().slice(0, 1500);
-
-    const res = await fetch(
-      "https://api-inference.huggingface.co/models/ai4bharat/indic-parler-tts",
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${key}`,
-          "Content-Type": "application/json",
-          Accept: "audio/wav",
-        },
-        body: JSON.stringify({
-          inputs: spoken,
-          parameters: { description },
-        }),
-      },
-    );
-    if (!res.ok) {
-      const txt = await res.text();
-      if (res.status === 503) throw new Error("IndicParler model is loading on HuggingFace. Wait 20s and retry.");
-      throw new Error(`IndicParler error ${res.status}: ${txt.slice(0, 200)}`);
-    }
-    const buf = await res.arrayBuffer();
-    const base64 = Buffer.from(buf).toString("base64");
-    return { dataUrl: `data:audio/wav;base64,${base64}`, engine: "parler" as const };
+    const { text, mood } = humanizeTags(data.text);
+    const description = moodToDescription(mood, STYLETTS2_BASE[data.voiceStyle] ?? STYLETTS2_BASE.energetic);
+    const url = await runReplicate("adirik/styletts2", {
+      text: text.slice(0, 2000),
+      reference: description, // some StyleTTS2 wrappers accept a style description
+      alpha: 0.3, beta: 0.7, diffusion_steps: 10, embedding_scale: 1.5,
+    });
+    const dataUrl = await fetchAudioAsDataUrl(url, "audio/wav");
+    return { dataUrl, engine: "styletts2" as const };
   });
+
+// ============================================================
+// ENGINE 5 — Coqui XTTS v2 (open-source, voice cloning)
+// ============================================================
+
+export const synthXTTSv2 = createServerFn({ method: "POST" })
+  .inputValidator(z.object({
+    text: z.string().min(1), voiceStyle: z.string(),
+    cloneSampleUrl: z.string().url().optional(),
+    language: z.string().default("en"),
+  }))
+  .handler(async ({ data }) => {
+    const { text } = humanizeTags(data.text);
+    const speaker = data.cloneSampleUrl
+      ?? "https://replicate.delivery/pbxt/JqzwL5SLDw3hP2k0E1pZ3UY8Ee5pVGYxR0sBlYC0Ud1xUaJl/female.wav";
+    const url = await runReplicate("lucataco/xtts-v2", {
+      text: text.slice(0, 2000),
+      speaker,
+      language: data.language || "en",
+      cleanup_voice: false,
+    });
+    const dataUrl = await fetchAudioAsDataUrl(url, "audio/wav");
+    return { dataUrl, engine: "xtts" as const };
+  });
+
+// ============================================================
+// ENGINE 6 — MeloTTS (open-source, lightweight)
+// ============================================================
+
+export const synthMeloTTS = createServerFn({ method: "POST" })
+  .inputValidator(z.object({ text: z.string().min(1), voiceStyle: z.string() }))
+  .handler(async ({ data }) => {
+    const { text } = humanizeTags(data.text);
+    const url = await runReplicate("myaiteam2/melo-tts", {
+      text: text.slice(0, 2000),
+      speaker: "EN-Default",
+      speed: 1.0,
+      language: "EN",
+    });
+    const dataUrl = await fetchAudioAsDataUrl(url, "audio/wav");
+    return { dataUrl, engine: "melotts" as const };
+  });
+
+// ============================================================
+// AUTO ENGINE — preferred order with availability fallback
+// Order: ElevenLabs → MiniMax → StyleTTS2 → Sarvam → XTTS → MeloTTS
+// ============================================================
+
+export const synthAuto = createServerFn({ method: "POST" })
+  .inputValidator(z.object({
+    voiceoverScript: z.string().min(1),
+    pronunciationScript: z.string().min(1),
+    voiceStyle: z.string(),
+    preferTelugu: z.boolean().default(false),
+  }))
+  .handler(async ({ data }) => {
+    const hasEleven = !!process.env.ELEVENLABS_API_KEY;
+    const hasMinimax = !!(process.env.MINIMAX_API_KEY && process.env.MINIMAX_GROUP_ID);
+    const hasSarvam = !!process.env.SARVAM_API_KEY;
+    const hasReplicate = !!process.env.REPLICATE_API_TOKEN;
+
+    type Attempt = () => Promise<{ dataUrl: string; engine: string }>;
+    const tagged = data.voiceoverScript;
+    const telugu = data.pronunciationScript;
+    const v = data.voiceStyle;
+
+    const order: Array<{ name: string; available: boolean; run: Attempt }> = data.preferTelugu
+      ? [
+          { name: "sarvam",     available: hasSarvam,    run: () => synthSarvamLocal(telugu, v) },
+          { name: "elevenlabs", available: hasEleven,    run: () => synthElevenLocal(tagged, v) },
+          { name: "minimax",    available: hasMinimax,   run: () => synthMinimaxLocal(tagged, v) },
+          { name: "styletts2",  available: hasReplicate, run: () => synthStyleTTS2Local(tagged, v) },
+          { name: "xtts",       available: hasReplicate, run: () => synthXTTSLocal(tagged, v) },
+          { name: "melotts",    available: hasReplicate, run: () => synthMeloLocal(tagged, v) },
+        ]
+      : [
+          { name: "elevenlabs", available: hasEleven,    run: () => synthElevenLocal(tagged, v) },
+          { name: "minimax",    available: hasMinimax,   run: () => synthMinimaxLocal(tagged, v) },
+          { name: "styletts2",  available: hasReplicate, run: () => synthStyleTTS2Local(tagged, v) },
+          { name: "sarvam",     available: hasSarvam,    run: () => synthSarvamLocal(telugu, v) },
+          { name: "xtts",       available: hasReplicate, run: () => synthXTTSLocal(tagged, v) },
+          { name: "melotts",    available: hasReplicate, run: () => synthMeloLocal(tagged, v) },
+        ];
+
+    const errors: string[] = [];
+    for (const step of order) {
+      if (!step.available) { errors.push(`${step.name}: missing API key`); continue; }
+      try {
+        const r = await step.run();
+        return { ...r, fallbackChain: errors };
+      } catch (e: any) {
+        errors.push(`${step.name}: ${e?.message ?? "failed"}`);
+      }
+    }
+    throw new Error(`All engines failed:\n${errors.join("\n")}`);
+  });
+
+// Internal helpers (avoid serverFn-to-serverFn calls — inline the work)
+async function synthElevenLocal(text: string, voiceStyle: string) {
+  const key = process.env.ELEVENLABS_API_KEY!;
+  const voiceId = ELEVEN_VOICES[voiceStyle] ?? ELEVEN_VOICES.energetic;
+  const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=mp3_44100_128`, {
+    method: "POST", headers: { "xi-api-key": key, "Content-Type": "application/json" },
+    body: JSON.stringify({ text, model_id: "eleven_v3", voice_settings: { stability: 0.45, similarity_boost: 0.8, style: 0.65, use_speaker_boost: true } }),
+  });
+  if (!res.ok) throw new Error(`ElevenLabs ${res.status}`);
+  const base64 = Buffer.from(await res.arrayBuffer()).toString("base64");
+  return { dataUrl: `data:audio/mpeg;base64,${base64}`, engine: "elevenlabs" };
+}
+async function synthMinimaxLocal(raw: string, voiceStyle: string) {
+  const key = process.env.MINIMAX_API_KEY!; const group = process.env.MINIMAX_GROUP_ID!;
+  const { text, mood } = humanizeTags(raw);
+  const emotion = mood ? MOOD_TO_MINIMAX_EMOTION[mood] : "happy";
+  const voiceId = MINIMAX_VOICES[voiceStyle] ?? MINIMAX_VOICES.energetic;
+  const res = await fetch(`https://api.minimaxi.chat/v1/t2a_v2?GroupId=${encodeURIComponent(group)}`, {
+    method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ model: "speech-02-hd", text: text.slice(0, 4000), stream: false,
+      voice_setting: { voice_id: voiceId, speed: 1, vol: 1, pitch: 0, emotion },
+      audio_setting: { sample_rate: 32000, bitrate: 128000, format: "mp3", channel: 1 } }),
+  });
+  if (!res.ok) throw new Error(`MiniMax ${res.status}`);
+  const json = await res.json();
+  const hex = json?.data?.audio; if (!hex) throw new Error("MiniMax empty");
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hex.substr(i * 2, 2), 16);
+  return { dataUrl: `data:audio/mpeg;base64,${Buffer.from(bytes).toString("base64")}`, engine: "minimax" };
+}
+async function synthSarvamLocal(raw: string, voiceStyle: string) {
+  const key = process.env.SARVAM_API_KEY!;
+  const { text, mood } = humanizeTags(raw); const { pace, pitch } = moodToProsody(mood);
+  const speaker = SARVAM_VOICES[voiceStyle] ?? "anushka";
+  const res = await fetch("https://api.sarvam.ai/text-to-speech", {
+    method: "POST", headers: { "api-subscription-key": key, "Content-Type": "application/json" },
+    body: JSON.stringify({ text: text.slice(0, 1500), target_language_code: "te-IN", speaker, model: "bulbul:v2", pitch, pace, loudness: 1.25, enable_preprocessing: true }),
+  });
+  if (!res.ok) throw new Error(`Sarvam ${res.status}`);
+  const json = await res.json(); const b64 = json.audios?.[0];
+  if (!b64) throw new Error("Sarvam empty");
+  return { dataUrl: `data:audio/wav;base64,${b64}`, engine: "sarvam" };
+}
+async function synthStyleTTS2Local(raw: string, voiceStyle: string) {
+  const { text, mood } = humanizeTags(raw);
+  const description = moodToDescription(mood, STYLETTS2_BASE[voiceStyle] ?? STYLETTS2_BASE.energetic);
+  const url = await runReplicate("adirik/styletts2", { text: text.slice(0, 2000), reference: description, alpha: 0.3, beta: 0.7, diffusion_steps: 10, embedding_scale: 1.5 });
+  return { dataUrl: await fetchAudioAsDataUrl(url, "audio/wav"), engine: "styletts2" };
+}
+async function synthXTTSLocal(raw: string, _voiceStyle: string) {
+  const { text } = humanizeTags(raw);
+  const url = await runReplicate("lucataco/xtts-v2", { text: text.slice(0, 2000), speaker: "https://replicate.delivery/pbxt/JqzwL5SLDw3hP2k0E1pZ3UY8Ee5pVGYxR0sBlYC0Ud1xUaJl/female.wav", language: "en", cleanup_voice: false });
+  return { dataUrl: await fetchAudioAsDataUrl(url, "audio/wav"), engine: "xtts" };
+}
+async function synthMeloLocal(raw: string, _voiceStyle: string) {
+  const { text } = humanizeTags(raw);
+  const url = await runReplicate("myaiteam2/melo-tts", { text: text.slice(0, 2000), speaker: "EN-Default", speed: 1.0, language: "EN" });
+  return { dataUrl: await fetchAudioAsDataUrl(url, "audio/wav"), engine: "melotts" };
+}
