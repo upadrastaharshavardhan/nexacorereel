@@ -20,7 +20,7 @@ export interface ReelScript {
   pronunciationScript: string; // for Sarvam Telugu
   voiceoverScript: string; // for ElevenLabs v3 (with [tags])
   audioDataUrl?: string;
-  audioEngine?: "elevenlabs" | "sarvam" | "parler";
+  audioEngine?: AudioEngine;
   templateId?: TemplateId;
   scheduledAt?: string;
   createdAt: string;
