@@ -226,21 +226,57 @@ function ScriptCard({ script, onChange, onRender }: { script: ReelScript; onChan
   const [voiceLoading, setVoiceLoading] = useState<"" | "elevenlabs" | "sarvam" | "parler">("");
   const eleven = useServerFn(synthElevenLabs);
   const sarvam = useServerFn(synthSarvam);
-  const parler = useServerFn(synthIndicParler);
+  const [voiceLoading, setVoiceLoading] = useState<AudioEngine | "auto" | "">("");
+  const eleven = useServerFn(synthElevenLabs);
+  const minimax = useServerFn(synthMiniMax);
+  const sarvam = useServerFn(synthSarvam);
+  const styletts2 = useServerFn(synthStyleTTS2);
+  const xtts = useServerFn(synthXTTSv2);
+  const melo = useServerFn(synthMeloTTS);
+  const auto = useServerFn(synthAuto);
 
-  const handleVoice = async (engine: "elevenlabs" | "sarvam" | "parler") => {
+  const ENGINE_LABEL: Record<AudioEngine, string> = {
+    elevenlabs: "🎙 ElevenLabs v3",
+    minimax: "✨ MiniMax HD",
+    sarvam: "🇮🇳 Sarvam TE+",
+    styletts2: "🪶 StyleTTS2",
+    xtts: "🧬 XTTS v2",
+    melotts: "⚡ MeloTTS",
+  };
+
+  const handleVoice = async (engine: AudioEngine) => {
     setVoiceLoading(engine);
     try {
-      // Sarvam uses Telugu-script source; ElevenLabs & Parler use the tagged Tanglish voiceover.
       const text = engine === "sarvam" ? script.pronunciationScript : script.voiceoverScript;
-      const fn = engine === "elevenlabs" ? eleven : engine === "sarvam" ? sarvam : parler;
+      const fn = engine === "elevenlabs" ? eleven
+        : engine === "minimax" ? minimax
+        : engine === "sarvam" ? sarvam
+        : engine === "styletts2" ? styletts2
+        : engine === "xtts" ? xtts
+        : melo;
       const r = await fn({ data: { text, voiceStyle: script.voiceStyle } });
       upsertScript({ ...script, audioDataUrl: r.dataUrl, audioEngine: engine });
       onChange();
-      const label = engine === "elevenlabs" ? "ElevenLabs v3" : engine === "sarvam" ? "Sarvam Telugu (humanized)" : "IndicParler open-source";
-      toast.success(`${label} audio ready`);
+      toast.success(`${ENGINE_LABEL[engine]} audio ready`);
     } catch (e: any) {
       toast.error(e?.message ?? "Voice generation failed");
+    } finally { setVoiceLoading(""); }
+  };
+
+  const handleAuto = async () => {
+    setVoiceLoading("auto");
+    try {
+      const r = await auto({ data: {
+        voiceoverScript: script.voiceoverScript,
+        pronunciationScript: script.pronunciationScript,
+        voiceStyle: script.voiceStyle,
+        preferTelugu: script.voiceStyle === "telugu_mentor",
+      } });
+      upsertScript({ ...script, audioDataUrl: r.dataUrl, audioEngine: r.engine as AudioEngine });
+      onChange();
+      toast.success(`Auto picked ${r.engine}`);
+    } catch (e: any) {
+      toast.error(e?.message ?? "All engines failed");
     } finally { setVoiceLoading(""); }
   };
 
@@ -281,15 +317,14 @@ function ScriptCard({ script, onChange, onRender }: { script: ReelScript; onChan
           <p className="text-sm text-muted-foreground line-clamp-1">{script.hook}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="secondary" onClick={() => handleVoice("elevenlabs")} disabled={!!voiceLoading} title="ElevenLabs v3 — premium expressive">
-            {voiceLoading === "elevenlabs" ? "…" : "🎙 ElevenLabs v3"}
+          <Button size="sm" className="brand-gradient text-white" onClick={handleAuto} disabled={!!voiceLoading} title="Auto-pick best available engine (preferred order)">
+            {voiceLoading === "auto" ? "…" : "⚡ Auto best"}
           </Button>
-          <Button size="sm" variant="secondary" onClick={() => handleVoice("sarvam")} disabled={!!voiceLoading} title="Sarvam Telugu — humanized with prosody">
-            {voiceLoading === "sarvam" ? "…" : "🇮🇳 Sarvam TE+"}
-          </Button>
-          <Button size="sm" variant="secondary" onClick={() => handleVoice("parler")} disabled={!!voiceLoading} title="IndicParler-TTS — open-source, expression-aware">
-            {voiceLoading === "parler" ? "…" : "🪶 IndicParler OSS"}
-          </Button>
+          {(Object.keys(ENGINE_LABEL) as AudioEngine[]).map((e) => (
+            <Button key={e} size="sm" variant="secondary" onClick={() => handleVoice(e)} disabled={!!voiceLoading} title={e}>
+              {voiceLoading === e ? "…" : ENGINE_LABEL[e]}
+            </Button>
+          ))}
           <Button size="sm" className="brand-gradient text-white" onClick={() => onRender(script)}>🎬 Render reel</Button>
           <Button size="sm" variant="ghost" onClick={() => setOpen((x) => !x)}>{open ? "Hide" : "Open"}</Button>
         </div>
