@@ -152,17 +152,20 @@ function paintGradientBold({ ctx, W, H, script, section, timeMs }: PaintArgs) {
 }
 
 // ============ TEMPLATE 3: Minimal Dark ============
-function paintMinimalDark({ ctx, W, H, script, section, timeMs }: PaintArgs) {
-  ctx.fillStyle = "#0a0a0a";
-  ctx.fillRect(0, 0, W, H);
-
-  // subtle grain
-  ctx.globalAlpha = 0.04;
-  for (let i = 0; i < 80; i++) {
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(Math.random() * W, Math.random() * H, 2, 2);
+function paintMinimalDark({ ctx, W, H, script, section, timeMs, bgImage }: PaintArgs) {
+  if (bgImage) {
+    paintAIBackground(ctx, W, H, bgImage, 0.65);
+  } else {
+    ctx.fillStyle = "#0a0a0a";
+    ctx.fillRect(0, 0, W, H);
+    // subtle grain
+    ctx.globalAlpha = 0.04;
+    for (let i = 0; i < 80; i++) {
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(Math.random() * W, Math.random() * H, 2, 2);
+    }
+    ctx.globalAlpha = 1;
   }
-  ctx.globalAlpha = 1;
 
   // accent line
   const lineY = H * 0.4;
