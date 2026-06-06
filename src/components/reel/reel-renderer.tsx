@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState } from "react";
+import { useServerFn } from "@tanstack/react-start";
 import type { ReelScript, TemplateId } from "@/lib/types";
 import { TEMPLATES } from "@/lib/types";
 import { TEMPLATE_PAINTERS, scriptSections } from "./templates";
 import { Button } from "@/components/ui/button";
+import { generateReelImage } from "@/lib/api/reels.functions";
+import { upsertScript } from "@/lib/storage";
+import { toast } from "sonner";
 
 interface Props {
   script: ReelScript;
