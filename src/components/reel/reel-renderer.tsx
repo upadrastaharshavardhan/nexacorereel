@@ -235,5 +235,5 @@ function drawFrame(
   const sectionProgress = Math.min(1, (elapsedMs - sectionStart) / sectionDur);
 
   const painter = TEMPLATE_PAINTERS[templateId];
-  painter({ ctx, W, H, script, progress, section, sectionProgress, timeMs: elapsedMs });
+  painter({ ctx, W, H, script, progress, section, sectionProgress, timeMs: elapsedMs, bgImage });
 }
