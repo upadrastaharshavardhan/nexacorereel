@@ -16,14 +16,26 @@ interface Props {
 const W = 1080;
 const H = 1920;
 
-export function ReelRenderer({ script, onClose }: Props) {
+export function ReelRenderer({ script: initialScript, onClose }: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const [templateId, setTemplateId] = useState<TemplateId>(script.templateId ?? "saffron-indigo");
+  const [script, setScript] = useState<ReelScript>(initialScript);
+  const [templateId, setTemplateId] = useState<TemplateId>(initialScript.templateId ?? "saffron-indigo");
   const [recording, setRecording] = useState(false);
   const [previewing, setPreviewing] = useState(false);
+  const [generatingImage, setGeneratingImage] = useState(false);
+  const bgImageRef = useRef<HTMLImageElement | null>(null);
+  const genImage = useServerFn(generateReelImage);
   const previewRafRef = useRef<number | null>(null);
   const previewStartRef = useRef<number>(0);
+
+  // load AI background image when present
+  useEffect(() => {
+    if (!script.imageDataUrl) { bgImageRef.current = null; return; }
+    const img = new Image();
+    img.onload = () => { bgImageRef.current = img; };
+    img.src = script.imageDataUrl;
+  }, [script.imageDataUrl]);
 
   // single-frame preview loop
   useEffect(() => {
@@ -33,12 +45,27 @@ export function ReelRenderer({ script, onClose }: Props) {
     const t0 = performance.now();
     const tick = (now: number) => {
       const elapsed = now - t0;
-      drawFrame(ctx, script, templateId, elapsed, 60_000);
+      drawFrame(ctx, script, templateId, elapsed, 60_000, bgImageRef.current);
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [script, templateId]);
+
+  const handleGenerateImage = async () => {
+    setGeneratingImage(true);
+    try {
+      const res = await genImage({ data: { topic: script.topic, category: script.category, style: "cinematic" } });
+      const updated = { ...script, imageDataUrl: res.dataUrl };
+      setScript(updated);
+      upsertScript(updated);
+      toast.success("AI background image generated");
+    } catch (e: any) {
+      toast.error(e?.message ?? "Image generation failed");
+    } finally {
+      setGeneratingImage(false);
+    }
+  };
 
   const startRender = async () => {
     if (!script.audioDataUrl) {
