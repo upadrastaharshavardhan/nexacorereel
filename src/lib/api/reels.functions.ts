@@ -275,57 +275,119 @@ const SARVAM_VOICES: Record<string, string> = {
   teacher: "abhilash", storyteller: "vidya", news: "abhilash", telugu_mentor: "abhilash",
 };
 
+// Chunk text on sentence boundaries to a max char count (Sarvam ~1500 cap).
+function chunkText(text: string, maxLen = 1400): string[] {
+  if (text.length <= maxLen) return [text];
+  const sentences = text.split(/(?<=[.!?।])\s+/);
+  const chunks: string[] = [];
+  let cur = "";
+  for (const s of sentences) {
+    if ((cur + " " + s).trim().length > maxLen) {
+      if (cur) chunks.push(cur.trim());
+      // sentence itself longer than maxLen -> hard split
+      if (s.length > maxLen) {
+        for (let i = 0; i < s.length; i += maxLen) chunks.push(s.slice(i, i + maxLen));
+        cur = "";
+      } else {
+        cur = s;
+      }
+    } else {
+      cur = cur ? cur + " " + s : s;
+    }
+  }
+  if (cur.trim()) chunks.push(cur.trim());
+  return chunks;
+}
+
+// Concatenate multiple base64-encoded PCM WAV files into one WAV data URL.
+function concatWavBase64(b64s: string[]): string {
+  if (b64s.length === 1) return `data:audio/wav;base64,${b64s[0]}`;
+  const buffers = b64s.map((b) => Buffer.from(b, "base64"));
+  // Each WAV has a 44-byte header (PCM). Strip headers from all but first.
+  const HDR = 44;
+  const dataParts: Buffer[] = [buffers[0].subarray(HDR)];
+  for (let i = 1; i < buffers.length; i++) dataParts.push(buffers[i].subarray(HDR));
+  const pcm = Buffer.concat(dataParts);
+  const header = Buffer.from(buffers[0].subarray(0, HDR));
+  // Update RIFF chunk size (offset 4) and data subchunk size (offset 40)
+  header.writeUInt32LE(36 + pcm.length, 4);
+  header.writeUInt32LE(pcm.length, 40);
+  const out = Buffer.concat([header, pcm]);
+  return `data:audio/wav;base64,${out.toString("base64")}`;
+}
+
+async function callSarvamOnce(text: string, speaker: string, pace: number, pitch: number): Promise<string> {
+  const key = (process.env.SARVAM_API_KEY ?? "").trim();
+  if (!key) throw new Error("SARVAM_API_KEY not configured.");
+  const res = await fetch("https://api.sarvam.ai/text-to-speech", {
+    method: "POST",
+    headers: { "api-subscription-key": key, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      text, target_language_code: "te-IN",
+      speaker, model: "bulbul:v2",
+      pitch, pace, loudness: 1.25, enable_preprocessing: true,
+    }),
+  });
+  if (!res.ok) {
+    const txt = await res.text();
+    throw new Error(`Sarvam ${res.status}: ${txt.slice(0, 200)}`);
+  }
+  const json = await res.json();
+  const b64 = json.audios?.[0];
+  if (!b64) throw new Error("Sarvam returned no audio");
+  return b64 as string;
+}
+
 export const synthSarvam = createServerFn({ method: "POST" })
   .inputValidator(z.object({ text: z.string().min(1), voiceStyle: z.string() }))
   .handler(async ({ data }) => {
-    const key = process.env.SARVAM_API_KEY;
-    if (!key) throw new Error("SARVAM_API_KEY not configured.");
     const speaker = SARVAM_VOICES[data.voiceStyle] ?? "anushka";
     const { text, mood } = humanizeTags(data.text);
     const { pace, pitch } = moodToProsody(mood);
-
-    const res = await fetch("https://api.sarvam.ai/text-to-speech", {
-      method: "POST",
-      headers: { "api-subscription-key": key, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        text: text.slice(0, 1500),
-        target_language_code: "te-IN",
-        speaker, model: "bulbul:v2",
-        pitch, pace, loudness: 1.25, enable_preprocessing: true,
-      }),
-    });
-    if (!res.ok) {
-      const txt = await res.text();
-      throw new Error(`Sarvam ${res.status}: ${txt.slice(0, 200)}`);
-    }
-    const json = await res.json();
-    const b64 = json.audios?.[0];
-    if (!b64) throw new Error("Sarvam returned no audio");
-    return { dataUrl: `data:audio/wav;base64,${b64}`, engine: "sarvam" as const };
+    const chunks = chunkText(text, 1400);
+    const parts: string[] = [];
+    for (const c of chunks) parts.push(await callSarvamOnce(c, speaker, pace, pitch));
+    return { dataUrl: concatWavBase64(parts), engine: "sarvam" as const };
   });
 
 // ============================================================
-// Shared: Replicate runner (StyleTTS2 / XTTS v2 / MeloTTS)
+// Shared: Replicate runner (community models — resolve latest version)
 // ============================================================
 
+const REPLICATE_VERSION_CACHE = new Map<string, string>();
+
+async function resolveReplicateVersion(modelPath: string, token: string): Promise<string> {
+  const cached = REPLICATE_VERSION_CACHE.get(modelPath);
+  if (cached) return cached;
+  const r = await fetch(`https://api.replicate.com/v1/models/${modelPath}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!r.ok) throw new Error(`Replicate model lookup ${modelPath} ${r.status}: ${(await r.text()).slice(0, 200)}`);
+  const j = await r.json();
+  const version = j?.latest_version?.id;
+  if (!version) throw new Error(`Replicate ${modelPath}: no latest_version`);
+  REPLICATE_VERSION_CACHE.set(modelPath, version);
+  return version;
+}
+
 async function runReplicate(modelPath: string, input: Record<string, unknown>): Promise<string> {
-  const token = process.env.REPLICATE_API_TOKEN;
+  const token = (process.env.REPLICATE_API_TOKEN ?? "").trim();
   if (!token) throw new Error("REPLICATE_API_TOKEN not configured.");
-  const start = await fetch(`https://api.replicate.com/v1/models/${modelPath}/predictions`, {
+  const version = await resolveReplicateVersion(modelPath, token);
+  const start = await fetch(`https://api.replicate.com/v1/predictions`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
       Prefer: "wait=60",
     },
-    body: JSON.stringify({ input }),
+    body: JSON.stringify({ version, input }),
   });
   if (!start.ok) {
     const txt = await start.text();
     throw new Error(`Replicate ${modelPath} ${start.status}: ${txt.slice(0, 200)}`);
   }
   let pred = await start.json();
-  // Poll if still running
   let tries = 0;
   while (pred.status !== "succeeded" && pred.status !== "failed" && pred.status !== "canceled" && tries < 90) {
     await new Promise((r) => setTimeout(r, 2000));
