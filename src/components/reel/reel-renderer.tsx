@@ -165,6 +165,9 @@ export function ReelRenderer({ script: initialScript, onClose }: Props) {
             <p className="text-sm text-muted-foreground">{script.title}</p>
           </div>
           <div className="flex gap-2 flex-wrap">
+            <Button variant="outline" onClick={handleGenerateImage} disabled={generatingImage}>
+              {generatingImage ? "Generating…" : script.imageDataUrl ? "🖼 Regenerate AI image" : "🖼 Generate AI image"}
+            </Button>
             <Button variant="secondary" onClick={togglePreview} disabled={!script.audioDataUrl}>
               {previewing ? "Stop preview" : "Preview"}
             </Button>
@@ -174,6 +177,10 @@ export function ReelRenderer({ script: initialScript, onClose }: Props) {
             <Button variant="ghost" onClick={onClose}>Close</Button>
           </div>
         </div>
+
+        {script.imageDataUrl && (
+          <p className="text-xs text-muted-foreground mb-3">✓ AI background ready — visible on Saffron Indigo, Minimal Dark & Glass Aurora templates.</p>
+        )}
 
         {!script.audioDataUrl && (
           <p className="text-sm text-accent mb-4">⚠ Generate audio first to enable rendering.</p>
