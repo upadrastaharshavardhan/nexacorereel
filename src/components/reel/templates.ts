@@ -30,6 +30,19 @@ interface PaintArgs {
   section: ReelSection;
   sectionProgress: number; // 0..1 inside current section
   timeMs: number; // monotonic ms for animations
+  bgImage?: HTMLImageElement | null; // AI-generated topic image
+}
+
+/** Draws an AI background image full-bleed with cover-fit + darken overlay. */
+function paintAIBackground(ctx: CanvasRenderingContext2D, W: number, H: number, img: HTMLImageElement, darken = 0.45) {
+  const ir = img.width / img.height;
+  const cr = W / H;
+  let dw = W, dh = H, dx = 0, dy = 0;
+  if (ir > cr) { dh = H; dw = H * ir; dx = (W - dw) / 2; }
+  else { dw = W; dh = W / ir; dy = (H - dh) / 2; }
+  ctx.drawImage(img, dx, dy, dw, dh);
+  ctx.fillStyle = `rgba(0,0,0,${darken})`;
+  ctx.fillRect(0, 0, W, H);
 }
 
 function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
