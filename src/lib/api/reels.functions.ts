@@ -547,35 +547,16 @@ async function synthElevenLocal(text: string, voiceStyle: string) {
   return { dataUrl: `data:audio/mpeg;base64,${base64}`, engine: "elevenlabs" };
 }
 async function synthMinimaxLocal(raw: string, voiceStyle: string) {
-  const key = process.env.MINIMAX_API_KEY!; const group = process.env.MINIMAX_GROUP_ID!;
-  const { text, mood } = humanizeTags(raw);
-  const emotion = mood ? MOOD_TO_MINIMAX_EMOTION[mood] : "happy";
-  const voiceId = MINIMAX_VOICES[voiceStyle] ?? MINIMAX_VOICES.energetic;
-  const res = await fetch(`https://api.minimaxi.chat/v1/t2a_v2?GroupId=${encodeURIComponent(group)}`, {
-    method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ model: "speech-02-hd", text: text.slice(0, 4000), stream: false,
-      voice_setting: { voice_id: voiceId, speed: 1, vol: 1, pitch: 0, emotion },
-      audio_setting: { sample_rate: 32000, bitrate: 128000, format: "mp3", channel: 1 } }),
-  });
-  if (!res.ok) throw new Error(`MiniMax ${res.status}`);
-  const json = await res.json();
-  const hex = json?.data?.audio; if (!hex) throw new Error("MiniMax empty");
-  const bytes = new Uint8Array(hex.length / 2);
-  for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hex.substr(i * 2, 2), 16);
-  return { dataUrl: `data:audio/mpeg;base64,${Buffer.from(bytes).toString("base64")}`, engine: "minimax" };
+  const dataUrl = await callMiniMax(raw, voiceStyle);
+  return { dataUrl, engine: "minimax" };
 }
 async function synthSarvamLocal(raw: string, voiceStyle: string) {
-  const key = process.env.SARVAM_API_KEY!;
   const { text, mood } = humanizeTags(raw); const { pace, pitch } = moodToProsody(mood);
   const speaker = SARVAM_VOICES[voiceStyle] ?? "anushka";
-  const res = await fetch("https://api.sarvam.ai/text-to-speech", {
-    method: "POST", headers: { "api-subscription-key": key, "Content-Type": "application/json" },
-    body: JSON.stringify({ text: text.slice(0, 1500), target_language_code: "te-IN", speaker, model: "bulbul:v2", pitch, pace, loudness: 1.25, enable_preprocessing: true }),
-  });
-  if (!res.ok) throw new Error(`Sarvam ${res.status}`);
-  const json = await res.json(); const b64 = json.audios?.[0];
-  if (!b64) throw new Error("Sarvam empty");
-  return { dataUrl: `data:audio/wav;base64,${b64}`, engine: "sarvam" };
+  const chunks = chunkText(text, 1400);
+  const parts: string[] = [];
+  for (const c of chunks) parts.push(await callSarvamOnce(c, speaker, pace, pitch));
+  return { dataUrl: concatWavBase64(parts), engine: "sarvam" };
 }
 async function synthStyleTTS2Local(raw: string, voiceStyle: string) {
   const { text, mood } = humanizeTags(raw);
@@ -590,6 +571,56 @@ async function synthXTTSLocal(raw: string, _voiceStyle: string) {
 }
 async function synthMeloLocal(raw: string, _voiceStyle: string) {
   const { text } = humanizeTags(raw);
-  const url = await runReplicate("myaiteam2/melo-tts", { text: text.slice(0, 2000), speaker: "EN-Default", speed: 1.0, language: "EN" });
+  const url = await runReplicate("lucataco/melotts", { text: text.slice(0, 2000), speaker: "EN-Default", speed: 1.0, language: "EN" });
   return { dataUrl: await fetchAudioAsDataUrl(url, "audio/wav"), engine: "melotts" };
 }
+
+// ============================================================
+// IMAGE GENERATION (Lovable AI Gateway — Gemini image model)
+// Creates a topic-aware background image for the reel renderer.
+// ============================================================
+
+export const generateReelImage = createServerFn({ method: "POST" })
+  .inputValidator(z.object({
+    topic: z.string().min(2),
+    category: z.string(),
+    style: z.enum(["cinematic", "vibrant", "minimal", "tech-neon"]).default("cinematic"),
+  }))
+  .handler(async ({ data }) => {
+    const apiKey = process.env.LOVABLE_API_KEY;
+    if (!apiKey) throw new Error("LOVABLE_API_KEY not configured");
+
+    const stylePrompt: Record<string, string> = {
+      cinematic: "cinematic, dramatic lighting, shallow depth of field, ultra-detailed, 9:16 vertical composition",
+      vibrant:   "vibrant colors, bold contrast, energetic, modern social-media style, 9:16 vertical",
+      minimal:   "minimal, clean, lots of negative space, premium editorial look, 9:16 vertical",
+      "tech-neon": "futuristic tech, neon glow, dark background, cyberpunk aesthetic, 9:16 vertical",
+    };
+    const prompt = `Instagram Reel background image about "${data.topic}" (${data.category} category). ${stylePrompt[data.style]}. No text, no watermark, no logos. Visually striking, suitable as a full-bleed phone wallpaper for an educational tech reel.`;
+
+    const res = await fetch("https://ai.gateway.lovable.dev/v1/images/generations", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "google/gemini-2.5-flash-image",
+        prompt,
+        size: "1024x1792",
+      }),
+    });
+    if (!res.ok) {
+      const txt = await res.text();
+      if (res.status === 429) throw new Error("Rate limit exceeded. Try again in a minute.");
+      if (res.status === 402) throw new Error("AI credits exhausted. Add credits in workspace settings.");
+      throw new Error(`Image gen ${res.status}: ${txt.slice(0, 250)}`);
+    }
+    const json = await res.json();
+    const b64 = json?.data?.[0]?.b64_json;
+    const url = json?.data?.[0]?.url;
+    if (b64) return { dataUrl: `data:image/png;base64,${b64}` };
+    if (url) {
+      const r = await fetch(url);
+      const buf = Buffer.from(await r.arrayBuffer()).toString("base64");
+      return { dataUrl: `data:image/png;base64,${buf}` };
+    }
+    throw new Error("Image gen returned no image");
+  });
