@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState } from "react";
+import { useServerFn } from "@tanstack/react-start";
 import type { ReelScript, TemplateId } from "@/lib/types";
 import { TEMPLATES } from "@/lib/types";
 import { TEMPLATE_PAINTERS, scriptSections } from "./templates";
 import { Button } from "@/components/ui/button";
+import { generateReelImage } from "@/lib/api/reels.functions";
+import { upsertScript } from "@/lib/storage";
+import { toast } from "sonner";
 
 interface Props {
   script: ReelScript;
@@ -12,14 +16,26 @@ interface Props {
 const W = 1080;
 const H = 1920;
 
-export function ReelRenderer({ script, onClose }: Props) {
+export function ReelRenderer({ script: initialScript, onClose }: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const [templateId, setTemplateId] = useState<TemplateId>(script.templateId ?? "saffron-indigo");
+  const [script, setScript] = useState<ReelScript>(initialScript);
+  const [templateId, setTemplateId] = useState<TemplateId>(initialScript.templateId ?? "saffron-indigo");
   const [recording, setRecording] = useState(false);
   const [previewing, setPreviewing] = useState(false);
+  const [generatingImage, setGeneratingImage] = useState(false);
+  const bgImageRef = useRef<HTMLImageElement | null>(null);
+  const genImage = useServerFn(generateReelImage);
   const previewRafRef = useRef<number | null>(null);
   const previewStartRef = useRef<number>(0);
+
+  // load AI background image when present
+  useEffect(() => {
+    if (!script.imageDataUrl) { bgImageRef.current = null; return; }
+    const img = new Image();
+    img.onload = () => { bgImageRef.current = img; };
+    img.src = script.imageDataUrl;
+  }, [script.imageDataUrl]);
 
   // single-frame preview loop
   useEffect(() => {
@@ -29,12 +45,27 @@ export function ReelRenderer({ script, onClose }: Props) {
     const t0 = performance.now();
     const tick = (now: number) => {
       const elapsed = now - t0;
-      drawFrame(ctx, script, templateId, elapsed, 60_000);
+      drawFrame(ctx, script, templateId, elapsed, 60_000, bgImageRef.current);
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [script, templateId]);
+
+  const handleGenerateImage = async () => {
+    setGeneratingImage(true);
+    try {
+      const res = await genImage({ data: { topic: script.topic, category: script.category, style: "cinematic" } });
+      const updated = { ...script, imageDataUrl: res.dataUrl };
+      setScript(updated);
+      upsertScript(updated);
+      toast.success("AI background image generated");
+    } catch (e: any) {
+      toast.error(e?.message ?? "Image generation failed");
+    } finally {
+      setGeneratingImage(false);
+    }
+  };
 
   const startRender = async () => {
     if (!script.audioDataUrl) {
@@ -86,7 +117,7 @@ export function ReelRenderer({ script, onClose }: Props) {
     let raf = 0;
     const tick = (now: number) => {
       const elapsed = now - t0;
-      drawFrame(ctx, script, templateId, elapsed, durationMs);
+      drawFrame(ctx, script, templateId, elapsed, durationMs, bgImageRef.current);
       if (elapsed < durationMs) {
         raf = requestAnimationFrame(tick);
       } else {
@@ -134,6 +165,9 @@ export function ReelRenderer({ script, onClose }: Props) {
             <p className="text-sm text-muted-foreground">{script.title}</p>
           </div>
           <div className="flex gap-2 flex-wrap">
+            <Button variant="outline" onClick={handleGenerateImage} disabled={generatingImage}>
+              {generatingImage ? "Generating…" : script.imageDataUrl ? "🖼 Regenerate AI image" : "🖼 Generate AI image"}
+            </Button>
             <Button variant="secondary" onClick={togglePreview} disabled={!script.audioDataUrl}>
               {previewing ? "Stop preview" : "Preview"}
             </Button>
@@ -143,6 +177,10 @@ export function ReelRenderer({ script, onClose }: Props) {
             <Button variant="ghost" onClick={onClose}>Close</Button>
           </div>
         </div>
+
+        {script.imageDataUrl && (
+          <p className="text-xs text-muted-foreground mb-3">✓ AI background ready — visible on Saffron Indigo, Minimal Dark & Glass Aurora templates.</p>
+        )}
 
         {!script.audioDataUrl && (
           <p className="text-sm text-accent mb-4">⚠ Generate audio first to enable rendering.</p>
@@ -193,6 +231,7 @@ function drawFrame(
   templateId: TemplateId,
   elapsedMs: number,
   totalMs: number,
+  bgImage: HTMLImageElement | null,
 ) {
   const sections = scriptSections(script);
   const progress = Math.min(1, elapsedMs / totalMs);
@@ -203,5 +242,5 @@ function drawFrame(
   const sectionProgress = Math.min(1, (elapsedMs - sectionStart) / sectionDur);
 
   const painter = TEMPLATE_PAINTERS[templateId];
-  painter({ ctx, W, H, script, progress, section, sectionProgress, timeMs: elapsedMs });
+  painter({ ctx, W, H, script, progress, section, sectionProgress, timeMs: elapsedMs, bgImage });
 }

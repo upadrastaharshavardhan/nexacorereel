@@ -30,6 +30,19 @@ interface PaintArgs {
   section: ReelSection;
   sectionProgress: number; // 0..1 inside current section
   timeMs: number; // monotonic ms for animations
+  bgImage?: HTMLImageElement | null; // AI-generated topic image
+}
+
+/** Draws an AI background image full-bleed with cover-fit + darken overlay. */
+function paintAIBackground(ctx: CanvasRenderingContext2D, W: number, H: number, img: HTMLImageElement, darken = 0.45) {
+  const ir = img.width / img.height;
+  const cr = W / H;
+  let dw = W, dh = H, dx = 0, dy = 0;
+  if (ir > cr) { dh = H; dw = H * ir; dx = (W - dw) / 2; }
+  else { dw = W; dh = W / ir; dy = (H - dh) / 2; }
+  ctx.drawImage(img, dx, dy, dw, dh);
+  ctx.fillStyle = `rgba(0,0,0,${darken})`;
+  ctx.fillRect(0, 0, W, H);
 }
 
 function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
@@ -68,14 +81,18 @@ function watermark(ctx: CanvasRenderingContext2D, W: number, H: number, color: s
 }
 
 // ============ TEMPLATE 1: Saffron Indigo (brand) ============
-function paintSaffronIndigo({ ctx, W, H, script, section, timeMs }: PaintArgs) {
-  const shift = (Math.sin(timeMs / 3000) + 1) / 2;
-  const g = ctx.createLinearGradient(0, 0, W, H);
-  g.addColorStop(0, `hsl(${250 + shift * 20}, 70%, 25%)`);
-  g.addColorStop(0.5, `hsl(${280 + shift * 15}, 65%, 35%)`);
-  g.addColorStop(1, `hsl(${35 + shift * 10}, 90%, 55%)`);
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, W, H);
+function paintSaffronIndigo({ ctx, W, H, script, section, timeMs, bgImage }: PaintArgs) {
+  if (bgImage) {
+    paintAIBackground(ctx, W, H, bgImage, 0.55);
+  } else {
+    const shift = (Math.sin(timeMs / 3000) + 1) / 2;
+    const g = ctx.createLinearGradient(0, 0, W, H);
+    g.addColorStop(0, `hsl(${250 + shift * 20}, 70%, 25%)`);
+    g.addColorStop(0.5, `hsl(${280 + shift * 15}, 65%, 35%)`);
+    g.addColorStop(1, `hsl(${35 + shift * 10}, 90%, 55%)`);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+  }
 
   // soft blobs
   ctx.globalAlpha = 0.25;
@@ -135,17 +152,20 @@ function paintGradientBold({ ctx, W, H, script, section, timeMs }: PaintArgs) {
 }
 
 // ============ TEMPLATE 3: Minimal Dark ============
-function paintMinimalDark({ ctx, W, H, script, section, timeMs }: PaintArgs) {
-  ctx.fillStyle = "#0a0a0a";
-  ctx.fillRect(0, 0, W, H);
-
-  // subtle grain
-  ctx.globalAlpha = 0.04;
-  for (let i = 0; i < 80; i++) {
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(Math.random() * W, Math.random() * H, 2, 2);
+function paintMinimalDark({ ctx, W, H, script, section, timeMs, bgImage }: PaintArgs) {
+  if (bgImage) {
+    paintAIBackground(ctx, W, H, bgImage, 0.65);
+  } else {
+    ctx.fillStyle = "#0a0a0a";
+    ctx.fillRect(0, 0, W, H);
+    // subtle grain
+    ctx.globalAlpha = 0.04;
+    for (let i = 0; i < 80; i++) {
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(Math.random() * W, Math.random() * H, 2, 2);
+    }
+    ctx.globalAlpha = 1;
   }
-  ctx.globalAlpha = 1;
 
   // accent line
   const lineY = H * 0.4;
@@ -307,21 +327,24 @@ function paintNotebook({ ctx, W, H, script, section }: PaintArgs) {
 }
 
 // ============ TEMPLATE 7: Glassmorphism ============
-function paintGlassmorphism({ ctx, W, H, script, section, timeMs }: PaintArgs) {
+function paintGlassmorphism({ ctx, W, H, script, section, timeMs, bgImage }: PaintArgs) {
   const t = timeMs / 5000;
-  const g = ctx.createLinearGradient(0, 0, W, H);
-  g.addColorStop(0, `hsl(${260 + Math.sin(t) * 40}, 85%, 50%)`);
-  g.addColorStop(1, `hsl(${180 + Math.cos(t) * 30}, 80%, 45%)`);
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, W, H);
-
-  // aurora blobs
-  ctx.globalAlpha = 0.5;
-  ctx.fillStyle = "#ec4899";
-  ctx.beginPath(); ctx.arc(W * 0.7, H * 0.3 + Math.sin(t * 2) * 50, 280, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = "#10b981";
-  ctx.beginPath(); ctx.arc(W * 0.25, H * 0.75 + Math.cos(t * 1.5) * 60, 240, 0, Math.PI * 2); ctx.fill();
-  ctx.globalAlpha = 1;
+  if (bgImage) {
+    paintAIBackground(ctx, W, H, bgImage, 0.35);
+  } else {
+    const g = ctx.createLinearGradient(0, 0, W, H);
+    g.addColorStop(0, `hsl(${260 + Math.sin(t) * 40}, 85%, 50%)`);
+    g.addColorStop(1, `hsl(${180 + Math.cos(t) * 30}, 80%, 45%)`);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+    // aurora blobs
+    ctx.globalAlpha = 0.5;
+    ctx.fillStyle = "#ec4899";
+    ctx.beginPath(); ctx.arc(W * 0.7, H * 0.3 + Math.sin(t * 2) * 50, 280, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#10b981";
+    ctx.beginPath(); ctx.arc(W * 0.25, H * 0.75 + Math.cos(t * 1.5) * 60, 240, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1;
+  }
 
   // glass card
   const cx = 80, cy = H * 0.35, cw = W - 160, ch = H * 0.45;

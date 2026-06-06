@@ -216,43 +216,54 @@ const MOOD_TO_MINIMAX_EMOTION: Record<string, string> = {
   laugh: "happy", dramatic: "sad", friendly: "happy", teacher: "neutral", story: "neutral",
 };
 
+async function callMiniMax(rawText: string, voiceStyle: string): Promise<string> {
+  const key = (process.env.MINIMAX_API_KEY ?? "").trim();
+  const group = (process.env.MINIMAX_GROUP_ID ?? "").trim();
+  if (!key || !group) throw new Error("MINIMAX_API_KEY and MINIMAX_GROUP_ID not configured.");
+
+  const { text, mood } = humanizeTags(rawText);
+  const voiceId = MINIMAX_VOICES[voiceStyle] ?? MINIMAX_VOICES.energetic;
+  const emotion = mood ? MOOD_TO_MINIMAX_EMOTION[mood] : "happy";
+
+  const res = await fetch(
+    `https://api.minimaxi.chat/v1/t2a_v2?GroupId=${encodeURIComponent(group)}`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${key}`,
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "speech-02-hd",
+        text: text.slice(0, 4000),
+        stream: false,
+        voice_setting: { voice_id: voiceId, speed: 1.0, vol: 1.0, pitch: 0, emotion },
+        audio_setting: { sample_rate: 32000, bitrate: 128000, format: "mp3", channel: 1 },
+      }),
+    },
+  );
+  if (!res.ok) {
+    const txt = await res.text();
+    throw new Error(`MiniMax HTTP ${res.status}: ${txt.slice(0, 250)}`);
+  }
+  const json = await res.json();
+  const hex = json?.data?.audio;
+  if (!hex) {
+    const msg = json?.base_resp?.status_msg ?? JSON.stringify(json).slice(0, 250);
+    const code = json?.base_resp?.status_code;
+    throw new Error(`MiniMax error ${code}: ${msg}`);
+  }
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hex.substr(i * 2, 2), 16);
+  return `data:audio/mpeg;base64,${Buffer.from(bytes).toString("base64")}`;
+}
+
 export const synthMiniMax = createServerFn({ method: "POST" })
   .inputValidator(z.object({ text: z.string().min(1), voiceStyle: z.string() }))
   .handler(async ({ data }) => {
-    const key = process.env.MINIMAX_API_KEY;
-    const group = process.env.MINIMAX_GROUP_ID;
-    if (!key || !group) throw new Error("MINIMAX_API_KEY and MINIMAX_GROUP_ID not configured.");
-
-    const { text, mood } = humanizeTags(data.text);
-    const voiceId = MINIMAX_VOICES[data.voiceStyle] ?? MINIMAX_VOICES.energetic;
-    const emotion = mood ? MOOD_TO_MINIMAX_EMOTION[mood] : "happy";
-
-    const res = await fetch(
-      `https://api.minimaxi.chat/v1/t2a_v2?GroupId=${encodeURIComponent(group)}`,
-      {
-        method: "POST",
-        headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model: "speech-02-hd",
-          text: text.slice(0, 4000),
-          stream: false,
-          voice_setting: { voice_id: voiceId, speed: 1.0, vol: 1.0, pitch: 0, emotion },
-          audio_setting: { sample_rate: 32000, bitrate: 128000, format: "mp3", channel: 1 },
-        }),
-      },
-    );
-    if (!res.ok) {
-      const txt = await res.text();
-      throw new Error(`MiniMax ${res.status}: ${txt.slice(0, 200)}`);
-    }
-    const json = await res.json();
-    const hex = json?.data?.audio;
-    if (!hex) throw new Error(`MiniMax returned no audio: ${JSON.stringify(json).slice(0, 200)}`);
-    // MiniMax returns hex-encoded audio bytes
-    const bytes = new Uint8Array(hex.length / 2);
-    for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hex.substr(i * 2, 2), 16);
-    const base64 = Buffer.from(bytes).toString("base64");
-    return { dataUrl: `data:audio/mpeg;base64,${base64}`, engine: "minimax" as const };
+    const dataUrl = await callMiniMax(data.text, data.voiceStyle);
+    return { dataUrl, engine: "minimax" as const };
   });
 
 // ============================================================
@@ -264,57 +275,119 @@ const SARVAM_VOICES: Record<string, string> = {
   teacher: "abhilash", storyteller: "vidya", news: "abhilash", telugu_mentor: "abhilash",
 };
 
+// Chunk text on sentence boundaries to a max char count (Sarvam ~1500 cap).
+function chunkText(text: string, maxLen = 1400): string[] {
+  if (text.length <= maxLen) return [text];
+  const sentences = text.split(/(?<=[.!?।])\s+/);
+  const chunks: string[] = [];
+  let cur = "";
+  for (const s of sentences) {
+    if ((cur + " " + s).trim().length > maxLen) {
+      if (cur) chunks.push(cur.trim());
+      // sentence itself longer than maxLen -> hard split
+      if (s.length > maxLen) {
+        for (let i = 0; i < s.length; i += maxLen) chunks.push(s.slice(i, i + maxLen));
+        cur = "";
+      } else {
+        cur = s;
+      }
+    } else {
+      cur = cur ? cur + " " + s : s;
+    }
+  }
+  if (cur.trim()) chunks.push(cur.trim());
+  return chunks;
+}
+
+// Concatenate multiple base64-encoded PCM WAV files into one WAV data URL.
+function concatWavBase64(b64s: string[]): string {
+  if (b64s.length === 1) return `data:audio/wav;base64,${b64s[0]}`;
+  const buffers = b64s.map((b) => Buffer.from(b, "base64"));
+  // Each WAV has a 44-byte header (PCM). Strip headers from all but first.
+  const HDR = 44;
+  const dataParts: Buffer[] = [buffers[0].subarray(HDR)];
+  for (let i = 1; i < buffers.length; i++) dataParts.push(buffers[i].subarray(HDR));
+  const pcm = Buffer.concat(dataParts);
+  const header = Buffer.from(buffers[0].subarray(0, HDR));
+  // Update RIFF chunk size (offset 4) and data subchunk size (offset 40)
+  header.writeUInt32LE(36 + pcm.length, 4);
+  header.writeUInt32LE(pcm.length, 40);
+  const out = Buffer.concat([header, pcm]);
+  return `data:audio/wav;base64,${out.toString("base64")}`;
+}
+
+async function callSarvamOnce(text: string, speaker: string, pace: number, pitch: number): Promise<string> {
+  const key = (process.env.SARVAM_API_KEY ?? "").trim();
+  if (!key) throw new Error("SARVAM_API_KEY not configured.");
+  const res = await fetch("https://api.sarvam.ai/text-to-speech", {
+    method: "POST",
+    headers: { "api-subscription-key": key, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      text, target_language_code: "te-IN",
+      speaker, model: "bulbul:v2",
+      pitch, pace, loudness: 1.25, enable_preprocessing: true,
+    }),
+  });
+  if (!res.ok) {
+    const txt = await res.text();
+    throw new Error(`Sarvam ${res.status}: ${txt.slice(0, 200)}`);
+  }
+  const json = await res.json();
+  const b64 = json.audios?.[0];
+  if (!b64) throw new Error("Sarvam returned no audio");
+  return b64 as string;
+}
+
 export const synthSarvam = createServerFn({ method: "POST" })
   .inputValidator(z.object({ text: z.string().min(1), voiceStyle: z.string() }))
   .handler(async ({ data }) => {
-    const key = process.env.SARVAM_API_KEY;
-    if (!key) throw new Error("SARVAM_API_KEY not configured.");
     const speaker = SARVAM_VOICES[data.voiceStyle] ?? "anushka";
     const { text, mood } = humanizeTags(data.text);
     const { pace, pitch } = moodToProsody(mood);
-
-    const res = await fetch("https://api.sarvam.ai/text-to-speech", {
-      method: "POST",
-      headers: { "api-subscription-key": key, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        text: text.slice(0, 1500),
-        target_language_code: "te-IN",
-        speaker, model: "bulbul:v2",
-        pitch, pace, loudness: 1.25, enable_preprocessing: true,
-      }),
-    });
-    if (!res.ok) {
-      const txt = await res.text();
-      throw new Error(`Sarvam ${res.status}: ${txt.slice(0, 200)}`);
-    }
-    const json = await res.json();
-    const b64 = json.audios?.[0];
-    if (!b64) throw new Error("Sarvam returned no audio");
-    return { dataUrl: `data:audio/wav;base64,${b64}`, engine: "sarvam" as const };
+    const chunks = chunkText(text, 1400);
+    const parts: string[] = [];
+    for (const c of chunks) parts.push(await callSarvamOnce(c, speaker, pace, pitch));
+    return { dataUrl: concatWavBase64(parts), engine: "sarvam" as const };
   });
 
 // ============================================================
-// Shared: Replicate runner (StyleTTS2 / XTTS v2 / MeloTTS)
+// Shared: Replicate runner (community models — resolve latest version)
 // ============================================================
 
+const REPLICATE_VERSION_CACHE = new Map<string, string>();
+
+async function resolveReplicateVersion(modelPath: string, token: string): Promise<string> {
+  const cached = REPLICATE_VERSION_CACHE.get(modelPath);
+  if (cached) return cached;
+  const r = await fetch(`https://api.replicate.com/v1/models/${modelPath}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!r.ok) throw new Error(`Replicate model lookup ${modelPath} ${r.status}: ${(await r.text()).slice(0, 200)}`);
+  const j = await r.json();
+  const version = j?.latest_version?.id;
+  if (!version) throw new Error(`Replicate ${modelPath}: no latest_version`);
+  REPLICATE_VERSION_CACHE.set(modelPath, version);
+  return version;
+}
+
 async function runReplicate(modelPath: string, input: Record<string, unknown>): Promise<string> {
-  const token = process.env.REPLICATE_API_TOKEN;
+  const token = (process.env.REPLICATE_API_TOKEN ?? "").trim();
   if (!token) throw new Error("REPLICATE_API_TOKEN not configured.");
-  const start = await fetch(`https://api.replicate.com/v1/models/${modelPath}/predictions`, {
+  const version = await resolveReplicateVersion(modelPath, token);
+  const start = await fetch(`https://api.replicate.com/v1/predictions`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
       Prefer: "wait=60",
     },
-    body: JSON.stringify({ input }),
+    body: JSON.stringify({ version, input }),
   });
   if (!start.ok) {
     const txt = await start.text();
     throw new Error(`Replicate ${modelPath} ${start.status}: ${txt.slice(0, 200)}`);
   }
   let pred = await start.json();
-  // Poll if still running
   let tries = 0;
   while (pred.status !== "succeeded" && pred.status !== "failed" && pred.status !== "canceled" && tries < 90) {
     await new Promise((r) => setTimeout(r, 2000));
@@ -397,7 +470,7 @@ export const synthMeloTTS = createServerFn({ method: "POST" })
   .inputValidator(z.object({ text: z.string().min(1), voiceStyle: z.string() }))
   .handler(async ({ data }) => {
     const { text } = humanizeTags(data.text);
-    const url = await runReplicate("myaiteam2/melo-tts", {
+    const url = await runReplicate("lucataco/melotts", {
       text: text.slice(0, 2000),
       speaker: "EN-Default",
       speed: 1.0,
@@ -474,35 +547,16 @@ async function synthElevenLocal(text: string, voiceStyle: string) {
   return { dataUrl: `data:audio/mpeg;base64,${base64}`, engine: "elevenlabs" };
 }
 async function synthMinimaxLocal(raw: string, voiceStyle: string) {
-  const key = process.env.MINIMAX_API_KEY!; const group = process.env.MINIMAX_GROUP_ID!;
-  const { text, mood } = humanizeTags(raw);
-  const emotion = mood ? MOOD_TO_MINIMAX_EMOTION[mood] : "happy";
-  const voiceId = MINIMAX_VOICES[voiceStyle] ?? MINIMAX_VOICES.energetic;
-  const res = await fetch(`https://api.minimaxi.chat/v1/t2a_v2?GroupId=${encodeURIComponent(group)}`, {
-    method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ model: "speech-02-hd", text: text.slice(0, 4000), stream: false,
-      voice_setting: { voice_id: voiceId, speed: 1, vol: 1, pitch: 0, emotion },
-      audio_setting: { sample_rate: 32000, bitrate: 128000, format: "mp3", channel: 1 } }),
-  });
-  if (!res.ok) throw new Error(`MiniMax ${res.status}`);
-  const json = await res.json();
-  const hex = json?.data?.audio; if (!hex) throw new Error("MiniMax empty");
-  const bytes = new Uint8Array(hex.length / 2);
-  for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hex.substr(i * 2, 2), 16);
-  return { dataUrl: `data:audio/mpeg;base64,${Buffer.from(bytes).toString("base64")}`, engine: "minimax" };
+  const dataUrl = await callMiniMax(raw, voiceStyle);
+  return { dataUrl, engine: "minimax" };
 }
 async function synthSarvamLocal(raw: string, voiceStyle: string) {
-  const key = process.env.SARVAM_API_KEY!;
   const { text, mood } = humanizeTags(raw); const { pace, pitch } = moodToProsody(mood);
   const speaker = SARVAM_VOICES[voiceStyle] ?? "anushka";
-  const res = await fetch("https://api.sarvam.ai/text-to-speech", {
-    method: "POST", headers: { "api-subscription-key": key, "Content-Type": "application/json" },
-    body: JSON.stringify({ text: text.slice(0, 1500), target_language_code: "te-IN", speaker, model: "bulbul:v2", pitch, pace, loudness: 1.25, enable_preprocessing: true }),
-  });
-  if (!res.ok) throw new Error(`Sarvam ${res.status}`);
-  const json = await res.json(); const b64 = json.audios?.[0];
-  if (!b64) throw new Error("Sarvam empty");
-  return { dataUrl: `data:audio/wav;base64,${b64}`, engine: "sarvam" };
+  const chunks = chunkText(text, 1400);
+  const parts: string[] = [];
+  for (const c of chunks) parts.push(await callSarvamOnce(c, speaker, pace, pitch));
+  return { dataUrl: concatWavBase64(parts), engine: "sarvam" };
 }
 async function synthStyleTTS2Local(raw: string, voiceStyle: string) {
   const { text, mood } = humanizeTags(raw);
@@ -517,6 +571,56 @@ async function synthXTTSLocal(raw: string, _voiceStyle: string) {
 }
 async function synthMeloLocal(raw: string, _voiceStyle: string) {
   const { text } = humanizeTags(raw);
-  const url = await runReplicate("myaiteam2/melo-tts", { text: text.slice(0, 2000), speaker: "EN-Default", speed: 1.0, language: "EN" });
+  const url = await runReplicate("lucataco/melotts", { text: text.slice(0, 2000), speaker: "EN-Default", speed: 1.0, language: "EN" });
   return { dataUrl: await fetchAudioAsDataUrl(url, "audio/wav"), engine: "melotts" };
 }
+
+// ============================================================
+// IMAGE GENERATION (Lovable AI Gateway — Gemini image model)
+// Creates a topic-aware background image for the reel renderer.
+// ============================================================
+
+export const generateReelImage = createServerFn({ method: "POST" })
+  .inputValidator(z.object({
+    topic: z.string().min(2),
+    category: z.string(),
+    style: z.enum(["cinematic", "vibrant", "minimal", "tech-neon"]).default("cinematic"),
+  }))
+  .handler(async ({ data }) => {
+    const apiKey = process.env.LOVABLE_API_KEY;
+    if (!apiKey) throw new Error("LOVABLE_API_KEY not configured");
+
+    const stylePrompt: Record<string, string> = {
+      cinematic: "cinematic, dramatic lighting, shallow depth of field, ultra-detailed, 9:16 vertical composition",
+      vibrant:   "vibrant colors, bold contrast, energetic, modern social-media style, 9:16 vertical",
+      minimal:   "minimal, clean, lots of negative space, premium editorial look, 9:16 vertical",
+      "tech-neon": "futuristic tech, neon glow, dark background, cyberpunk aesthetic, 9:16 vertical",
+    };
+    const prompt = `Instagram Reel background image about "${data.topic}" (${data.category} category). ${stylePrompt[data.style]}. No text, no watermark, no logos. Visually striking, suitable as a full-bleed phone wallpaper for an educational tech reel.`;
+
+    const res = await fetch("https://ai.gateway.lovable.dev/v1/images/generations", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "google/gemini-2.5-flash-image",
+        prompt,
+        size: "1024x1792",
+      }),
+    });
+    if (!res.ok) {
+      const txt = await res.text();
+      if (res.status === 429) throw new Error("Rate limit exceeded. Try again in a minute.");
+      if (res.status === 402) throw new Error("AI credits exhausted. Add credits in workspace settings.");
+      throw new Error(`Image gen ${res.status}: ${txt.slice(0, 250)}`);
+    }
+    const json = await res.json();
+    const b64 = json?.data?.[0]?.b64_json;
+    const url = json?.data?.[0]?.url;
+    if (b64) return { dataUrl: `data:image/png;base64,${b64}` };
+    if (url) {
+      const r = await fetch(url);
+      const buf = Buffer.from(await r.arrayBuffer()).toString("base64");
+      return { dataUrl: `data:image/png;base64,${buf}` };
+    }
+    throw new Error("Image gen returned no image");
+  });

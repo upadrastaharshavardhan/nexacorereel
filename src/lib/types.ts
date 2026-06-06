@@ -21,6 +21,7 @@ export interface ReelScript {
   voiceoverScript: string; // for ElevenLabs v3 (with [tags])
   audioDataUrl?: string;
   audioEngine?: AudioEngine;
+  imageDataUrl?: string; // AI-generated background image (per topic)
   templateId?: TemplateId;
   scheduledAt?: string;
   createdAt: string;
