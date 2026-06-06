@@ -224,6 +224,7 @@ function drawFrame(
   templateId: TemplateId,
   elapsedMs: number,
   totalMs: number,
+  bgImage: HTMLImageElement | null,
 ) {
   const sections = scriptSections(script);
   const progress = Math.min(1, elapsedMs / totalMs);
