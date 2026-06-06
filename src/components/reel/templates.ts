@@ -81,14 +81,18 @@ function watermark(ctx: CanvasRenderingContext2D, W: number, H: number, color: s
 }
 
 // ============ TEMPLATE 1: Saffron Indigo (brand) ============
-function paintSaffronIndigo({ ctx, W, H, script, section, timeMs }: PaintArgs) {
-  const shift = (Math.sin(timeMs / 3000) + 1) / 2;
-  const g = ctx.createLinearGradient(0, 0, W, H);
-  g.addColorStop(0, `hsl(${250 + shift * 20}, 70%, 25%)`);
-  g.addColorStop(0.5, `hsl(${280 + shift * 15}, 65%, 35%)`);
-  g.addColorStop(1, `hsl(${35 + shift * 10}, 90%, 55%)`);
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, W, H);
+function paintSaffronIndigo({ ctx, W, H, script, section, timeMs, bgImage }: PaintArgs) {
+  if (bgImage) {
+    paintAIBackground(ctx, W, H, bgImage, 0.55);
+  } else {
+    const shift = (Math.sin(timeMs / 3000) + 1) / 2;
+    const g = ctx.createLinearGradient(0, 0, W, H);
+    g.addColorStop(0, `hsl(${250 + shift * 20}, 70%, 25%)`);
+    g.addColorStop(0.5, `hsl(${280 + shift * 15}, 65%, 35%)`);
+    g.addColorStop(1, `hsl(${35 + shift * 10}, 90%, 55%)`);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+  }
 
   // soft blobs
   ctx.globalAlpha = 0.25;
