@@ -470,7 +470,7 @@ export const synthMeloTTS = createServerFn({ method: "POST" })
   .inputValidator(z.object({ text: z.string().min(1), voiceStyle: z.string() }))
   .handler(async ({ data }) => {
     const { text } = humanizeTags(data.text);
-    const url = await runReplicate("myaiteam2/melo-tts", {
+    const url = await runReplicate("lucataco/melotts", {
       text: text.slice(0, 2000),
       speaker: "EN-Default",
       speed: 1.0,
