@@ -327,21 +327,24 @@ function paintNotebook({ ctx, W, H, script, section }: PaintArgs) {
 }
 
 // ============ TEMPLATE 7: Glassmorphism ============
-function paintGlassmorphism({ ctx, W, H, script, section, timeMs }: PaintArgs) {
+function paintGlassmorphism({ ctx, W, H, script, section, timeMs, bgImage }: PaintArgs) {
   const t = timeMs / 5000;
-  const g = ctx.createLinearGradient(0, 0, W, H);
-  g.addColorStop(0, `hsl(${260 + Math.sin(t) * 40}, 85%, 50%)`);
-  g.addColorStop(1, `hsl(${180 + Math.cos(t) * 30}, 80%, 45%)`);
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, W, H);
-
-  // aurora blobs
-  ctx.globalAlpha = 0.5;
-  ctx.fillStyle = "#ec4899";
-  ctx.beginPath(); ctx.arc(W * 0.7, H * 0.3 + Math.sin(t * 2) * 50, 280, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = "#10b981";
-  ctx.beginPath(); ctx.arc(W * 0.25, H * 0.75 + Math.cos(t * 1.5) * 60, 240, 0, Math.PI * 2); ctx.fill();
-  ctx.globalAlpha = 1;
+  if (bgImage) {
+    paintAIBackground(ctx, W, H, bgImage, 0.35);
+  } else {
+    const g = ctx.createLinearGradient(0, 0, W, H);
+    g.addColorStop(0, `hsl(${260 + Math.sin(t) * 40}, 85%, 50%)`);
+    g.addColorStop(1, `hsl(${180 + Math.cos(t) * 30}, 80%, 45%)`);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+    // aurora blobs
+    ctx.globalAlpha = 0.5;
+    ctx.fillStyle = "#ec4899";
+    ctx.beginPath(); ctx.arc(W * 0.7, H * 0.3 + Math.sin(t * 2) * 50, 280, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#10b981";
+    ctx.beginPath(); ctx.arc(W * 0.25, H * 0.75 + Math.cos(t * 1.5) * 60, 240, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1;
+  }
 
   // glass card
   const cx = 80, cy = H * 0.35, cw = W - 160, ch = H * 0.45;
