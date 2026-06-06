@@ -117,7 +117,7 @@ export function ReelRenderer({ script: initialScript, onClose }: Props) {
     let raf = 0;
     const tick = (now: number) => {
       const elapsed = now - t0;
-      drawFrame(ctx, script, templateId, elapsed, durationMs);
+      drawFrame(ctx, script, templateId, elapsed, durationMs, bgImageRef.current);
       if (elapsed < durationMs) {
         raf = requestAnimationFrame(tick);
       } else {
