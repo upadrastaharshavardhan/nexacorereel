@@ -216,43 +216,54 @@ const MOOD_TO_MINIMAX_EMOTION: Record<string, string> = {
   laugh: "happy", dramatic: "sad", friendly: "happy", teacher: "neutral", story: "neutral",
 };
 
+async function callMiniMax(rawText: string, voiceStyle: string): Promise<string> {
+  const key = (process.env.MINIMAX_API_KEY ?? "").trim();
+  const group = (process.env.MINIMAX_GROUP_ID ?? "").trim();
+  if (!key || !group) throw new Error("MINIMAX_API_KEY and MINIMAX_GROUP_ID not configured.");
+
+  const { text, mood } = humanizeTags(rawText);
+  const voiceId = MINIMAX_VOICES[voiceStyle] ?? MINIMAX_VOICES.energetic;
+  const emotion = mood ? MOOD_TO_MINIMAX_EMOTION[mood] : "happy";
+
+  const res = await fetch(
+    `https://api.minimaxi.chat/v1/t2a_v2?GroupId=${encodeURIComponent(group)}`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${key}`,
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "speech-02-hd",
+        text: text.slice(0, 4000),
+        stream: false,
+        voice_setting: { voice_id: voiceId, speed: 1.0, vol: 1.0, pitch: 0, emotion },
+        audio_setting: { sample_rate: 32000, bitrate: 128000, format: "mp3", channel: 1 },
+      }),
+    },
+  );
+  if (!res.ok) {
+    const txt = await res.text();
+    throw new Error(`MiniMax HTTP ${res.status}: ${txt.slice(0, 250)}`);
+  }
+  const json = await res.json();
+  const hex = json?.data?.audio;
+  if (!hex) {
+    const msg = json?.base_resp?.status_msg ?? JSON.stringify(json).slice(0, 250);
+    const code = json?.base_resp?.status_code;
+    throw new Error(`MiniMax error ${code}: ${msg}`);
+  }
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hex.substr(i * 2, 2), 16);
+  return `data:audio/mpeg;base64,${Buffer.from(bytes).toString("base64")}`;
+}
+
 export const synthMiniMax = createServerFn({ method: "POST" })
   .inputValidator(z.object({ text: z.string().min(1), voiceStyle: z.string() }))
   .handler(async ({ data }) => {
-    const key = process.env.MINIMAX_API_KEY;
-    const group = process.env.MINIMAX_GROUP_ID;
-    if (!key || !group) throw new Error("MINIMAX_API_KEY and MINIMAX_GROUP_ID not configured.");
-
-    const { text, mood } = humanizeTags(data.text);
-    const voiceId = MINIMAX_VOICES[data.voiceStyle] ?? MINIMAX_VOICES.energetic;
-    const emotion = mood ? MOOD_TO_MINIMAX_EMOTION[mood] : "happy";
-
-    const res = await fetch(
-      `https://api.minimaxi.chat/v1/t2a_v2?GroupId=${encodeURIComponent(group)}`,
-      {
-        method: "POST",
-        headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model: "speech-02-hd",
-          text: text.slice(0, 4000),
-          stream: false,
-          voice_setting: { voice_id: voiceId, speed: 1.0, vol: 1.0, pitch: 0, emotion },
-          audio_setting: { sample_rate: 32000, bitrate: 128000, format: "mp3", channel: 1 },
-        }),
-      },
-    );
-    if (!res.ok) {
-      const txt = await res.text();
-      throw new Error(`MiniMax ${res.status}: ${txt.slice(0, 200)}`);
-    }
-    const json = await res.json();
-    const hex = json?.data?.audio;
-    if (!hex) throw new Error(`MiniMax returned no audio: ${JSON.stringify(json).slice(0, 200)}`);
-    // MiniMax returns hex-encoded audio bytes
-    const bytes = new Uint8Array(hex.length / 2);
-    for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hex.substr(i * 2, 2), 16);
-    const base64 = Buffer.from(bytes).toString("base64");
-    return { dataUrl: `data:audio/mpeg;base64,${base64}`, engine: "minimax" as const };
+    const dataUrl = await callMiniMax(data.text, data.voiceStyle);
+    return { dataUrl, engine: "minimax" as const };
   });
 
 // ============================================================
